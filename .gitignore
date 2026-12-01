@@ -2,3 +2,5 @@
 node_modules/
 .DS_Store
 .crop-photos.json
+photo-review.html
+*.part

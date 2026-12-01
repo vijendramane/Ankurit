@@ -2,9 +2,9 @@
    - App files: network first (so a new deploy is seen at once), cached copy if the network is slow (>4 s) or offline.
    - GET /api/*: network first; on failure the last good answer is returned with header X-Ankurit-Stale: <saved time>.
    - POST requests, AI streaming and health checks are never cached. */
-var V = 'ankurit-v7.8.0';
+var V = 'ankurit-v8.1.1';
 var SHELL = 'shell-' + V, DATA = 'data-' + V;
-var FILES = ['/', '/css/style.css?v=7.8.0', '/js/adapters.js?v=7.8.0', '/js/data.js?v=7.8.0', '/js/i18n.js?v=7.8.0', '/js/app.js?v=7.8.0', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+var FILES = ['/', '/css/style.css?v=8.1.1', '/js/adapters.js?v=8.1.1', '/js/data.js?v=8.1.1', '/js/i18n.js?v=8.1.1', '/js/app.js?v=8.1.1', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 var NO_CACHE = /^\/api\/(ai|status|ai-check|photocands)\b/;
 var MAX_DATA = 120;
 

@@ -6,6 +6,29 @@
 
 ---
 
+## What's new in v8.1.1
+- News card: the photo fills the top half of the screen edge to edge, the news is in the bottom half. Very small or very tall photos are shown whole on a blurred copy so they never look blurry or over-zoomed.
+
+## What's new in v8.1 — clear news & crop photos
+- **News photos are never stretched, zoomed or blurry.** The full-screen news card shows the *whole* photo, sharp, on a soft blurred copy of itself. Small feed photos are swapped automatically for the article's own big photo; when no bigger one exists the photo is shown at its real size instead of being blown up. Broken photos fall back to the big one, then to the coloured card. Home cards and the reader keep the whole photo when its shape doesn't fit the frame.
+- **Better automatic crop photos.** The picker now scores many Wikimedia Commons photos (prefers "Quality images", wide, large, plant-in-field; rejects food, seeds, market stalls, drawings, tiny files) instead of taking the first search result.
+- **One command to download real photos for every crop:** `node tools/get-crop-photos.js` (see *Adding your own photos*). Saves 1280 px JPEGs to `public/img/crops/`, writes `CREDITS.csv` and `photo-review.html`.
+
+## What's new in v8.0 — production release
+
+Tested end to end before launch (see TEST-REPORT.md). Highlights:
+- **Calm messages for farmers** — no internet, slow network, AI busy, AI resting, too many requests, a service down: every case shows a short, friendly message in Marathi, Hindi or English. No technical text (no ".env", "API key", error codes) is ever shown.
+- **Offline fixed** — opening the app without internet no longer switches AI off for the session; AI comes back by itself when the phone is online again.
+- **Faster start** — the screen no longer waits for Google Fonts (was up to 20 s on a bad network, now under 0.5 s); self-hosted servers now compress files (first visit on slow 3G 17 s → 5 s).
+- **Safer** — owner health check is private (`/api/ai-check?token=ADMIN_TOKEN`); other websites cannot use your AI quota; input size limits; only http/https links; security headers on every page.
+- **Fair limits on shared mobile networks** — each phone is limited on its own (anonymous random id), so thousands of farmers behind one Jio/Airtel IP are not blocked.
+- **Phone storage full** — caches are cleared automatically and the save retried; the farmer is told only if their own data truly cannot be saved.
+- **Two copies open** (installed app + browser tab) stay in sync — an old copy never overwrites newer data.
+- Long diary / expense lists show the latest 60 with "show more" (fast on old phones). Crop Guardian, News and schemes never show an endless spinner.
+- Owner photo tool (#photos) is hidden from farmers' menu — open `/#photos` once on your own phone to see it there.
+
+New optional settings (Vercel → Settings → Environment Variables): `ADMIN_TOKEN` (owner AI check), `ALLOWED_ORIGINS` (normally empty). Still exactly 12 Vercel functions.
+
 ## What's new in v7.8
 
 - **News, fixed for good:** the news page is now a full-screen stage sized by the browser itself (no app header, nothing measured in code), so the bottom can never fall off the screen — on phones, tablets, laptops and the installed desktop app. Each card shows up to 3 lines of headline and 3 lines of summary; on smaller screens the summary shrinks first, so the source line and "पूर्ण बातमी वाचा" are always visible. Tested on 7 screen sizes with very long headlines.
@@ -30,6 +53,9 @@
 - Still exactly **12 Vercel functions**. No new environment variables.
 
 ## Adding your own photos (no coding)
+
+**Fastest:** on your computer, in the project folder, run `node tools/get-crop-photos.js` (needs internet, nothing to install). It downloads a sharp field photo for every crop that has none, then open `photo-review.html` to check them, delete any you don't like and run `node tools/get-crop-photos.js <crop>` again for that crop — or drop in your own photo with the same name. Commit and push `public/img/crops`.
+
 
 | What | Folder | File name |
 |---|---|---|

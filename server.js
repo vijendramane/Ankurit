@@ -52,7 +52,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const ON_VERCEL = !!process.env.VERCEL;
 
 /* ---------- helpers ---------- */
-function sendJSON(res, code, obj, cache){ res.writeHead(code, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': cache || 'no-store'}); res.end(JSON.stringify(obj)); }
+function sendJSON(res, code, obj, cache){ if(res.headersSent) return; res.writeHead(code, Object.assign({'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': cache || 'no-store'}, SEC_HEADERS)); res.end(JSON.stringify(obj)); }
 function readBody(req, limit){
   if(req.body !== undefined && req.body !== null && typeof req.body !== 'function'){
     const b = typeof req.body === 'string' ? req.body : (Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body));
@@ -72,7 +72,24 @@ function rateOk(ip, bucket, perMin){
   list.push(now); hits.set(key, list); return true;
 }
 setInterval(function(){ const now = Date.now(); hits.forEach(function(v, k){ if(!v.some(function(t){ return now - t < 60000; })) hits.delete(k); }); }, 120000).unref();
-function clientIp(req){ return (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(); }
+function clientIp(req){ const h = req.headers; return String(h['x-vercel-forwarded-for'] || h['x-real-ip'] || h['x-forwarded-for'] || (req.socket && req.socket.remoteAddress) || '').split(',')[0].trim().slice(0, 64); }
+/* Only this site (and ALLOWED_ORIGINS, comma separated) may call the AI / schemes endpoints from a browser —
+   stops other websites from using your AI quota through visitors' browsers. */
+const ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || '').split(',').map(function(x){ return x.trim().replace(/\/$/, ''); }).filter(Boolean);
+function originOk(req){
+  const o = req.headers.origin; if(!o) return true;
+  try{ const u = new URL(o), host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim(); if(u.host === host) return true; }catch(e){ return false; }
+  return ALLOWED_ORIGINS.indexOf(o.replace(/\/$/, '')) > -1;
+}
+const SEC_HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': 'SAMEORIGIN', 'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=(self), interest-cohort=()'};
+/* Limits per phone (anonymous random app id) AND a much higher limit per IP address — mobile networks in India put
+   thousands of phones behind one IP, so a per-IP-only limit would block real farmers at busy times. */
+function clientId(req){ return String(req.headers['x-ankurit-client'] || '').replace(/[^a-z0-9-]/gi, '').slice(0, 40); }
+function limitOk(req, bucket, perPhone, perIp){
+  const ip = clientIp(req), cid = clientId(req);
+  if(!rateOk(ip, bucket + ':ip', perIp)) return false;
+  return rateOk(ip + '|' + (cid || 'anon'), bucket, cid ? perPhone : Math.max(perPhone, Math.round(perIp / 10)));
+}
 const sleep = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };
 
 /* Merge consecutive turns with the same role (Gemini expects alternating roles). */
@@ -289,11 +306,16 @@ function aiCacheKey(body){
   return require('crypto').createHash('sha1').update(JSON.stringify([t, body.system || '', body.messages, !!body.json])).digest('hex');
 }
 async function handleAI(req, res){
-  if(!rateOk(clientIp(req), 'ai', RATE_PER_MIN)) return sendJSON(res, 429, {code: 'rate_limited', message: 'Too many requests'});
-  if(!ANY_AI) return sendJSON(res, 503, {code: 'not_granted', message: 'No API key configured'});
+  if(!originOk(req)) return sendJSON(res, 403, {code: 'forbidden'});
+  if(!limitOk(req, 'ai', RATE_PER_MIN, RATE_PER_MIN * 25)) return sendJSON(res, 429, {code: 'rate_limited'});
+  if(!ANY_AI) return sendJSON(res, 503, {code: 'not_granted'});
   let body;
-  try{ body = JSON.parse(await readBody(req, 12 * 1024 * 1024)); }catch(e){ return sendJSON(res, e.status || 400, {code: 'invalid_request', message: e.message}); }
-  if(!body || !Array.isArray(body.messages) || !body.messages.length) return sendJSON(res, 400, {code: 'invalid_request', message: 'messages required'});
+  try{ body = JSON.parse(await readBody(req, 12 * 1024 * 1024)); }catch(e){ return sendJSON(res, e.status === 413 ? 413 : 400, {code: e.status === 413 ? 'too_large' : 'invalid_request'}); }
+  if(!body || typeof body !== 'object' || !Array.isArray(body.messages) || !body.messages.length) return sendJSON(res, 400, {code: 'invalid_request'});
+  /* shape and size limits — the app never needs more than this */
+  const okMsg = function(m){ return m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.length <= 24000; };
+  if(body.messages.length > 40 || !body.messages.every(okMsg) || (body.system != null && (typeof body.system !== 'string' || body.system.length > 24000))) return sendJSON(res, 400, {code: 'invalid_request'});
+  if(body.images != null && (!Array.isArray(body.images) || body.images.length > 3 || !body.images.every(function(im){ return im && typeof im.data === 'string' && im.data.length <= 9 * 1024 * 1024 && /^image\/(jpeg|png|webp|heic|heif)$/i.test(String(im.mime || '')); }))) return sendJSON(res, 400, {code: 'image_rejected'});
   const hasImages = Array.isArray(body.images) && body.images.length > 0;
 
   res.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no'});
@@ -326,7 +348,8 @@ async function handleAI(req, res){
     }
   }
   if(!lastErr && ckey && state.all && state.all.length > 20){ aiCache.set(ckey, {at: Date.now(), text: state.all}); if(aiCache.size > 300) aiCache.delete(aiCache.keys().next().value); }
-  if(lastErr && !state.closed) res.write('data: ' + JSON.stringify({error: {code: lastErr.code || 'upstream_error', message: lastErr.message}}) + '\n\n');
+  if(lastErr){ console.warn('[ankurit] AI failed:', lastErr.code || '', lastErr.message); }
+  if(lastErr && !state.closed) res.write('data: ' + JSON.stringify({error: {code: ['busy', 'rate_limited', 'not_granted', 'image_rejected', 'images_unavailable'].indexOf(lastErr.code) > -1 ? lastErr.code : 'upstream_error'}}) + '\n\n');
   if(!state.closed) res.end();
 }
 
@@ -463,6 +486,10 @@ async function fetchSource(src){
 
 /* Fill in missing photos / summaries from the article page (og:image, og:description). */
 const ogCache = new Map();
+function ogImage(html){
+  const pick = function(p){ const m = html.match(new RegExp('<meta[^>]+(?:property|name)=["\']' + p + '["\'][^>]*content=["\']([^"\']+)["\']', 'i')) || html.match(new RegExp('<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\']' + p + '["\']', 'i')); return m ? m[1].replace(/&amp;/g, '&') : ''; };
+  return pick('og:image:secure_url') || pick('og:image') || pick('twitter:image') || pick('twitter:image:src');
+}
 async function enrich(item){
   if(/news\.google\.com/.test(item.url)) return;           /* Google News links are redirects — skip */
   let og = ogCache.get(item.url);
@@ -546,7 +573,7 @@ async function geocode(q){
   let list = j.results || [];
   if(state){ const m = list.filter(function(r){ return String(r.admin1 || '').toLowerCase() === state; }); if(m.length) list = m; }
   const r = list[0] ? {lat: list[0].latitude, lon: list[0].longitude, name: list[0].name} : null;
-  geoCache.set(key, r);
+  geoCache.set(key, r); if(geoCache.size > 3000) geoCache.delete(geoCache.keys().next().value);
   return r;
 }
 async function handleWeather(req, res){
@@ -594,7 +621,7 @@ const CROP_WIKI = {
 };
 const IMG_CACHE_FILE = ON_VERCEL ? '/tmp/ankurit-crop-photos.json' : path.join(__dirname, '.crop-photos.json');
 let cropImgs = {at: 0, map: {}}, cropImgBusy = null;
-try{ cropImgs = JSON.parse(fs.readFileSync(IMG_CACHE_FILE, 'utf8')); if(cropImgs.v !== 3) cropImgs.at = 0; }catch(e){}
+try{ cropImgs = JSON.parse(fs.readFileSync(IMG_CACHE_FILE, 'utf8')); if(cropImgs.v !== 4) cropImgs.at = 0; }catch(e){}
 /* second-choice article titles, tried when the first one has no photo */
 const CROP_WIKI_ALT = {vari:'Little millet', jowar:'Sorghum', ragi:'Finger millet', matki:'Moth bean', kulith:'Horse gram', pavta:'Lablab purpureus', ghevada:'Lablab', rajma:'Common bean', niger:'Niger seed', castor:'Castor oil plant', mulberry:'Mulberry', betel:'Piper betle', arecanut:'Areca catechu', bottlegourd:'Lagenaria siceraria', bittergourd:'Bitter melon', ridgegourd:'Luffa', spongegourd:'Luffa cylindrica', snakegourd:'Snake gourd', ivygourd:'Ivy gourd', drumstick:'Moringa', clusterbean:'Cyamopsis tetragonoloba', suran:'Elephant foot yam', lalmath:'Amaranth', ambadi:'Hibiscus sabdariffa', mint:'Mentha spicata', curryleaf:'Murraya koenigii', lime:'Lime (fruit)', chiku:'Manilkara zapota', custardapple:'Sugar-apple', orange:'Orange (fruit)', mosambi:'Sweet lemon', kokum:'Kokum', jamun:'Jambul', ber:'Indian jujube', amla:'Indian gooseberry', tuberose:'Tuberose', mogra:'Arabian jasmine', aster:'Callistephus chinensis', napier:'Napier grass', lucerne:'Medicago sativa', lettuce:'Lettuce', passionfruit:'Passion fruit', mushroom:'Oyster mushroom', chia:'Chia seed', ccapsicum:'Bell pepper', marigold:'Tagetes', shevanti:'Chrysanthemum indicum', dragonfruit:'Selenicereus undatus', vigna:'', colocasia:'Colocasia esculenta'};
 async function wikiThumbs(titleOf){
@@ -618,16 +645,48 @@ const FLOWER_IDS = 'marigold rose shevanti tuberose mogra aster saffron'.split('
 const PHOTO_Q = {rice:'paddy field rice India', wheat:'wheat field', jowar:'sorghum field', bajra:'pearl millet field', maize:'maize field', ragi:'finger millet field', vari:'little millet', tur:'pigeon pea pods plant', chana:'chickpea plant pods', moong:'mung bean plant', urad:'black gram plant', matki:'moth bean plant', chavali:'cowpea pods', kulith:'horse gram plant', masoor:'lentil plant', pavta:'lablab beans pods', rajma:'kidney bean plant', soybean:'soybean field', groundnut:'peanut plant field', mustard:'mustard field flowers', sunflower:'sunflower field', safflower:'safflower field', sesame:'sesame plant flowers', niger:'Guizotia abyssinica field', linseed:'flax field', castor:'castor plant', cotton:'cotton field bolls', sugarcane:'sugarcane field', mulberry:'mulberry plantation sericulture', betel:'betel leaf vine', arecanut:'areca nut palm', turmeric:'turmeric plant field', chilli:'chilli plant green chillies', garlic:'garlic bulbs field', ginger:'ginger plant', blackpepper:'black pepper vine berries', onion:'onion field', tomato:'tomato plant fruits', potato:'potato field', brinjal:'brinjal plant', okra:'okra plant', cabbage:'cabbage field', cauliflower:'cauliflower field', capsicum:'capsicum plant', cucumber:'cucumber plant', bottlegourd:'bottle gourd vine', bittergourd:'bitter gourd vine', ridgegourd:'ridge gourd vine', spongegourd:'sponge gourd vine', snakegourd:'snake gourd', pumpkin:'pumpkin field', ivygourd:'ivy gourd tindora', drumstick:'moringa pods tree', clusterbean:'cluster bean guar plant', frenchbean:'green beans plant', ghevada:'hyacinth bean pods', peas:'green peas pods plant', carrot:'carrot harvest', radish:'radish harvest', beetroot:'beetroot harvest', sweetpotato:'sweet potato tubers', colocasia:'taro colocasia leaves', suran:'elephant foot yam', methi:'fenugreek leaves', palak:'spinach plants', kothimbir:'coriander leaves plant', shepu:'dill plant', lalmath:'red amaranth leaves', ambadi:'roselle plant leaves', mint:'mint plant', curryleaf:'curry leaves plant', lucerne:'alfalfa field', napier:'napier grass', broccoli:'broccoli plant', zucchini:'zucchini plant', lettuce:'iceberg lettuce field', quinoa:'quinoa field', chia:'chia plant', mushroom:'oyster mushroom', sweetcorn:'sweet corn cob', ccapsicum:'red yellow bell peppers'};
 const BAD_PHOTO = /(\bdish\b|curry|recipe|cooked|\bsoup\b|thali|\bsweets?\b|\bcake\b|\bjuice\b|\bpowder\b|\bflour\b|\bpickle|\bmenu\b|\bshop\b|packet|\bbottle|\bmaps?\b|diagram|illustration|drawing|\bplate\b|herbarium|köhler|kohler|\blogo|\bstamp|\bicon|\bchart|botanical|engraving|painting|sketch|\bseal\b|\bflag\b|coat of arms|\.svg|\.gif|\.tiff?$)/i;
 function photoQuery(id){ if(PHOTO_Q[id]) return PHOTO_Q[id]; const t = CROP_WIKI[id] || id; return FLOWER_IDS.indexOf(id) > -1 ? t + ' flower' : (FRUIT_IDS.indexOf(id) > -1 ? t + ' fruit' : t + ' plant'); }
-async function commonsPhoto(id){
-  const url = COMMONS_BASE + '/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1280&gsrsearch=' + encodeURIComponent(photoQuery(id) + ' filetype:bitmap');
+/* Score a Commons photo for use as a crop card: a sharp, wide, real photo of the plant growing in the field.
+   Food, seeds in a heap, market stalls, diseases, insects, drawings and tiny files score low or are dropped. */
+const GOOD_WORDS = /\b(field|fields|farm|farming|plantation|crop|crops|cultivation|cultivated|growing|grown|plant|plants|tree|trees|orchard|garden|flowering|blossom|in bloom|bush|shrub|vine|vineyard|paddy|terrace|agricultur)/i;
+const PLACE_WORDS = /\b(india|indian|maharashtra|karnataka|gujarat|punjab|kerala|tamil|andhra|telangana|madhya|rajasthan|pune|nashik|satara|kolhapur|vidarbha|marathwada)\b/i;
+const WEAK_WORDS = /\b(seeds?|grains?|kernels?|market|vendor|stall|sale|selling|harvested|pile|heap|sack|bag|basket|close-?up|macro|cross[ -]?section|sliced|peeled|cut|halved|isolated|white background|studio|leaf spot|disease|blight|rust|pest|insect|larva|caterpillar|damage|infected|microscop|dried|roasted|raw|split|dal)\b/i;
+function photoScore(pg, ii, id, rank, qi){
+  const w = ii.width || 0, h = ii.height || 0, t = String(pg.title || '').replace(/^File:/, '').replace(/[_-]+/g, ' ');
+  if(!/jpeg/.test(ii.mime || '') || BAD_PHOTO.test(t) || w < 800 || h < 500) return -99;
+  const ar = w / h; let sc = 0;
+  sc += ar >= 1.25 && ar <= 1.9 ? 3 : (ar >= 1.0 && ar <= 2.2 ? 1 : -3);       /* cards and banners are wide */
+  sc += w >= 2400 ? 2 : (w >= 1400 ? 1 : 0);                                    /* big originals give sharp 1280 px copies */
+  if(GOOD_WORDS.test(t)) sc += 2;
+  if(PLACE_WORDS.test(t)) sc += 1;
+  if(WEAK_WORDS.test(t) && !(FRUIT_IDS.indexOf(id) > -1 && /\bfruits?\b/i.test(t))) sc -= 3;
+  if(FRUIT_IDS.indexOf(id) > -1 && /\b(tree|orchard|on the|hanging|bunch)\b/i.test(t)) sc += 1;
+  if(FLOWER_IDS.indexOf(id) > -1 && /\b(flower|bloom|blossom|field|farm)\b/i.test(t)) sc += 1;
+  if(qi) sc += 3;                                                               /* Commons "Quality images" are sharp and well exposed */
+  return sc - rank * 0.15;
+}
+async function commonsSearch(q, limit, meta){
+  const url = COMMONS_BASE + '/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6&gsrlimit=' + limit + '&prop=imageinfo&iiprop=url|mime|size' + (meta ? '|extmetadata&iiextmetadatafilter=LicenseShortName|Artist' : '') + '&iiurlwidth=1280&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap');
   const j = JSON.parse(await getText(url));
-  const pages = ((j.query || {}).pages || []).sort(function(a, b){ return (a.index || 0) - (b.index || 0); });
-  for(const pg of pages){
-    const ii = (pg.imageinfo || [])[0]; if(!ii) continue;
-    if(!/jpeg/.test(ii.mime || '') || BAD_PHOTO.test(pg.title || '') || (ii.width || 0) < 500 || (ii.height || 0) < 300) continue;
-    return ii.thumburl || ii.url;
+  return ((j.query || {}).pages || []).sort(function(a, b){ return (a.index || 0) - (b.index || 0); });
+}
+async function rankedPhotos(id, qs, meta){
+  const out = [], seen = new Set();
+  for(const q of qs){
+    let pages = []; try{ pages = await commonsSearch(q.q, q.n, meta); }catch(e){ continue; }
+    pages.forEach(function(pg, i){
+      const ii = (pg.imageinfo || [])[0]; if(!ii) return;
+      const u = ii.thumburl || ii.url; if(!u || seen.has(u)) return;
+      const sc = photoScore(pg, ii, id, i, q.qi); if(sc <= -50) return;
+      const em = ii.extmetadata || {}, txt = function(k){ return em[k] ? String(em[k].value || '').replace(/<[^>]+>/g, '').trim() : ''; };
+      seen.add(u); out.push({url: u, title: String(pg.title || '').replace(/^File:/, '').replace(/\.[a-z]+$/i, ''), file: String(pg.title || ''), score: Math.round(sc * 100) / 100, w: ii.width, h: ii.height, license: txt('LicenseShortName'), artist: txt('Artist')});
+    });
   }
-  return '';
+  return out.sort(function(a, b){ return b.score - a.score; });
+}
+async function commonsPhoto(id){
+  const q = photoQuery(id);
+  const list = await rankedPhotos(id, [{q: q + ' incategory:"Quality images"', n: 12, qi: true}, {q: q, n: 20}]);
+  return list.length && list[0].score >= 1 ? list[0].url : '';
 }
 /* Photos picked by you on the in-app photo review page (#photos) and saved in public/img/crop-photos.json */
 let chosenCache = null;
@@ -637,20 +696,9 @@ function chosenPhotos(){
   chosenCache = {at: Date.now(), map: map}; return map;
 }
 async function photoCandidates(id){
-  const base = CROP_WIKI[id] || id, qs = [photoQuery(id), base + ' field', base + ' crop farm'];
-  const out = [], seen = new Set();
-  for(const q of qs){
-    const url = COMMONS_BASE + '/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6&gsrlimit=15&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1280&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap');
-    let j = {}; try{ j = JSON.parse(await getText(url)); }catch(e){ continue; }
-    ((j.query || {}).pages || []).sort(function(a, b){ return (a.index || 0) - (b.index || 0); }).forEach(function(pg){
-      const ii = (pg.imageinfo || [])[0]; if(!ii) return;
-      if(!/jpeg/.test(ii.mime || '') || BAD_PHOTO.test(pg.title || '') || (ii.width || 0) < 500 || (ii.height || 0) < 300) return;
-      const u = ii.thumburl || ii.url; if(seen.has(u)) return; seen.add(u);
-      out.push({url: u, title: String(pg.title || '').replace(/^File:/, '').replace(/\.[a-z]+$/i, '')});
-    });
-    if(out.length >= 12) break;
-  }
-  return out.slice(0, 12);
+  const base = CROP_WIKI[id] || id, q = photoQuery(id);
+  const list = await rankedPhotos(id, [{q: q + ' incategory:"Quality images"', n: 12, qi: true}, {q: q, n: 15}, {q: base + ' field', n: 15}, {q: base + ' crop farm', n: 10}]);
+  return list.slice(0, 12).map(function(p){ return {url: p.url, title: p.title}; });
 }
 /* Photo library from your own folders (no code changes needed — just add files and push):
      public/img/crops/<cropId>.jpg                 crop photo
@@ -664,7 +712,7 @@ function photoLibrary(){
   if(libCache.data && Date.now() - libCache.at < (ON_VERCEL ? 3600000 : 5000)) return libCache.data;
   const scan = function(sub){
     const out = {}, dir = path.join(PUBLIC_DIR, 'img', sub);
-    try{ fs.readdirSync(dir).sort().forEach(function(f){ const m = f.match(/^([a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)?)(?:-(\d+))?\.(jpe?g|png|webp)$/i); if(!m) return; const k = m[1].toLowerCase(); (out[k] = out[k] || []).push('/img/' + sub + '/' + f); }); }catch(e){}
+    try{ fs.readdirSync(dir).sort().forEach(function(f0){ const f = f0.toLowerCase().replace(/[\s_]+/g, ''); const m = f.match(/^([a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)?)(?:-(\d+))?\.(jpe?g|png|webp)$/i); if(!m) return; const k = m[1].toLowerCase(); (out[k] = out[k] || []).push('/img/' + sub + '/' + encodeURIComponent(f0)); }); }catch(e){}
     return out;
   };
   const crops = {}; Object.entries(scan('crops')).forEach(function(e){ crops[e[0]] = e[1][0]; });
@@ -674,7 +722,8 @@ function photoLibrary(){
 
 function ownPhotos(){
   const dir = path.join(PUBLIC_DIR, 'img', 'crops'), map = {};
-  try{ fs.readdirSync(dir).forEach(function(f){ const m = f.match(/^([a-z]+)\.(jpe?g|png|webp)$/i); if(m) map[m[1].toLowerCase()] = '/img/crops/' + f; }); }catch(e){}
+  /* forgiving names: "Date Palm.webp", "date_palm.JPG", "date-palm.png" all mean datepalm */
+  try{ fs.readdirSync(dir).forEach(function(f){ const m = f.match(/^(.+)\.(jpe?g|png|webp)$/i); if(!m) return; const id = m[1].toLowerCase().replace(/[\s_\-]+/g, ''); if(/^[a-z]+$/.test(id)) map[id] = '/img/crops/' + encodeURIComponent(f); }); }catch(e){}
   return map;
 }
 async function loadCropImgs(){
@@ -690,7 +739,7 @@ async function loadCropImgs(){
   }
   const n = Object.keys(map).length, total = ids.length;
   if(n){
-    cropImgs = {at: Date.now() - (n < total ? 6 * 86400000 : 0), map: map, v: 3};
+    cropImgs = {at: Date.now() - (n < total ? 6 * 86400000 : 0), map: map, v: 4};
     fs.writeFile(IMG_CACHE_FILE, JSON.stringify(cropImgs), function(){});
     console.log('[ankurit] Crop photos ready:', n + '/' + total + (n < total ? ' (no photo: ' + ids.filter(function(id){ return !map[id]; }).join(', ') + ')' : ''));
   }
@@ -704,6 +753,11 @@ function getCropImgs(){
 
 /* quick AI self-test: open http://localhost:3000/api/ai-check */
 async function handleAICheck(req, res){
+  /* owner-only: it makes real AI calls and names your keys. Locally it is open; online it needs ?token=<ADMIN_TOKEN>. */
+  const tok = new URL(req.url, 'http://x').searchParams.get('token') || '';
+  const local = !ON_VERCEL && /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(String(req.socket && req.socket.remoteAddress));
+  if(!local && !(process.env.ADMIN_TOKEN && tok === process.env.ADMIN_TOKEN)) return sendJSON(res, 404, {error: 'not_found'});
+  if(!rateOk(clientIp(req), 'aicheck', 3)) return sendJSON(res, 429, {error: 'rate_limited'});
   if(!ANY_AI) return sendJSON(res, 200, {ok: false, problem: 'No AI key in .env — add GEMINI_API_KEY (and optionally GROQ_API_KEY / MISTRAL_API_KEY).'});
   const ping = {messages: [{role: 'user', content: 'Reply with the single word OK.'}], task: 'short'};
   const results = [];
@@ -736,12 +790,23 @@ const NOMINATIM = (process.env.NOMINATIM_BASE_URL || 'https://nominatim.openstre
 const BDC = (process.env.BDC_BASE_URL || 'https://api.bigdatacloud.net').replace(/\/$/, '');
 const GEO_UA = 'Ankurit-farm-app/4.1 (self-hosted farmer advisory app)';
 const geoCache2 = new Map(); let lastNomi = 0;
-async function nomi(pathq){
-  const wait = 1100 - (Date.now() - lastNomi); if(wait > 0) await sleep(wait);
-  lastNomi = Date.now();
-  const r = await fetch(NOMINATIM + pathq, {headers: {'User-Agent': GEO_UA, 'Accept': 'application/json'}, signal: AbortSignal.timeout(9000)});
-  if(!r.ok) throw new Error('HTTP ' + r.status);
-  return r.json();
+/* OpenStreetMap allows max 1 request per second: requests go through a one-at-a-time queue,
+   identical requests share one answer, and when the queue is long we fail fast so the backup service answers instead. */
+let nomiChain = Promise.resolve(), nomiDepth = 0; const nomiInflight = new Map();
+function nomi(pathq){
+  if(nomiInflight.has(pathq)) return nomiInflight.get(pathq);
+  if(nomiDepth >= 4) return Promise.reject(Object.assign(new Error('geo queue full'), {busy: true}));
+  nomiDepth++;
+  const p = nomiChain.then(async function(){
+    const wait = 1100 - (Date.now() - lastNomi); if(wait > 0) await sleep(wait);
+    lastNomi = Date.now();
+    const r = await fetch(NOMINATIM + pathq, {headers: {'User-Agent': GEO_UA, 'Accept': 'application/json'}, signal: AbortSignal.timeout(9000)});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  });
+  nomiChain = p.catch(function(){}); nomiInflight.set(pathq, p);
+  p.then(function(){}, function(){}).then(function(){ nomiDepth--; nomiInflight.delete(pathq); });
+  return p;
 }
 function pickPlace(a){
   a = a || {};
@@ -788,10 +853,18 @@ async function handleGeoSearch(req, res){
     if(!out){
       const j = await nomi('/search?format=jsonv2&addressdetails=1&limit=8&countrycodes=in&accept-language=' + lang + ',en&q=' + encodeURIComponent(q));
       out = {results: (j || []).map(function(r){ const p = pickPlace(r.address); return {lat: +r.lat, lon: +r.lon, name: p.place || String(r.display_name || '').split(',')[0], taluka: p.taluka, district: p.district, state: p.state, label: String(r.display_name || '').split(',').slice(0, 4).join(',')}; })};
-      geoCache2.set(key, out);
+      geoCache2.set(key, out); if(geoCache2.size > 3000) geoCache2.delete(geoCache2.keys().next().value);
     }
     sendJSON(res, 200, out, 'public, max-age=86400');
-  }catch(e){ console.warn('[ankurit] place search failed:', e.message); sendJSON(res, 502, {results: [], error: 'search_failed'}); }
+  }catch(e){
+    /* backup: Open-Meteo place search (also free, no key) */
+    try{
+      const j = JSON.parse(await getText(GEO_BASE + '/v1/search?count=8&language=' + (lang === 'en' ? 'en' : lang) + '&format=json&countryCode=IN&name=' + encodeURIComponent(q)));
+      const out = {results: (j.results || []).map(function(r){ return {lat: r.latitude, lon: r.longitude, name: r.name, taluka: r.admin3 || '', district: String(r.admin2 || '').replace(/\s+district$/i, ''), state: r.admin1 || '', label: [r.name, r.admin3, r.admin2, r.admin1].filter(Boolean).join(', ')}; }), source: 'open-meteo'};
+      if(out.results.length){ geoCache2.set(key, out); if(geoCache2.size > 3000) geoCache2.delete(geoCache2.keys().next().value); }
+      return sendJSON(res, 200, out, out.results.length ? 'public, max-age=86400' : 'no-store');
+    }catch(e2){ console.warn('[ankurit] place search failed:', e.message, '/', e2.message); sendJSON(res, 502, {results: [], error: 'search_failed'}); }
+  }
 }
 
 /* =====================================================================
@@ -824,12 +897,16 @@ async function handleArticle(req, res){
   if(!item && url && !NEWS.items.length){ try{ await getNews(false); }catch(e){} item = (NEWS.items || []).find(function(n){ return n.url === url; }); }
   if(!item) return sendJSON(res, 404, {text: ''});
   if(/news\.google\.com/.test(url)) return sendJSON(res, 200, {text: '', note: 'redirect_link'});
-  if(articleCache.has(url)) return sendJSON(res, 200, {text: articleCache.get(url)}, 'public, max-age=3600');
+  if(articleCache.has(url)){ const c = articleCache.get(url); return sendJSON(res, 200, {text: c.text, image: c.image}, 'public, max-age=3600'); }
   try{
-    const text = extractArticle(await getText(url, 900000));
-    articleCache.set(url, text); if(articleCache.size > 500) articleCache.delete(articleCache.keys().next().value);
-    sendJSON(res, 200, {text: text}, 'public, max-age=3600');
-  }catch(e){ sendJSON(res, 200, {text: ''}); }
+    const html = await getText(url, 900000);
+    /* the article's own large share photo (og:image, usually 1200 px) — the app uses it when the feed photo is small */
+    const og = ogImage(html);
+    const c = {text: extractArticle(html), image: og ? hdImg(absUrl(og, url)) : ''};
+    if(!/^https?:\/\//i.test(c.image)) c.image = '';
+    articleCache.set(url, c); if(articleCache.size > 500) articleCache.delete(articleCache.keys().next().value);
+    sendJSON(res, 200, c, 'public, max-age=3600');
+  }catch(e){ sendJSON(res, 200, {text: '', image: ''}); }
 }
 
 /* ---------- static files ---------- */
@@ -910,7 +987,7 @@ async function districtPoint(district, state){
   const inState = list.filter(function(r){ return sameName(r.admin1, state); });
   const best = inState.find(function(r){ return sameName(r.admin2, district) || sameName(r.name, district); }) || inState[0] || null;
   const p = best ? {lat: best.latitude, lon: best.longitude} : null;
-  distCache.set(key, p); return p;
+  distCache.set(key, p); if(distCache.size > 3000) distCache.delete(distCache.keys().next().value); return p;
 }
 /* A mandi's position: its own town when we can match it to the right district, otherwise the district centre (approximate). */
 const mktCache = new Map();
@@ -980,12 +1057,12 @@ async function handleMandi(req, res){
   const crop = String(q.get('crop') || '').toLowerCase().replace(/[^a-z]/g, ''), state = String(q.get('state') || 'Maharashtra').slice(0, 60), district = String(q.get('district') || '').slice(0, 60);
   const near = q.get('near') === '1';
   if(q.get('crops') === '1') return sendJSON(res, 200, {crops: Object.keys(COMMODITY), key: !!DG_KEY}, 'public, max-age=3600');
-  if(!DG_KEY) return sendJSON(res, 503, {error: 'Market prices are not set up (DATA_GOV_API_KEY missing).', code: 'no_key'});
-  if(!COMMODITY[crop]) return sendJSON(res, 400, {error: 'Unknown crop', code: 'no_crop'});
+  if(!DG_KEY) return sendJSON(res, 503, {error: 'unavailable', code: 'no_key'});
+  if(!COMMODITY[crop]) return sendJSON(res, 400, {error: 'no_crop', code: 'no_crop'});
   const states = [state].concat(near ? (NEIGHBOURS[state] || []) : []);
   let bases;
   try{ bases = await Promise.all(states.map(function(st){ return stateBase(crop, st).catch(function(e){ if(e.code === 'bad_key') throw e; return {recs: [], hist: [], state: st, at: Date.now()}; }); })); }
-  catch(e){ return sendJSON(res, 502, {error: 'data.gov.in rejected the API key. Check DATA_GOV_API_KEY.', code: 'bad_key'}); }
+  catch(e){ return sendJSON(res, 502, {error: 'unavailable', code: 'bad_key'}); }
 
   const cut = new Date(Date.now() + 5.5 * 3600000 - 10 * 86400000).toISOString().slice(0, 10);
   const byM = new Map();
@@ -1108,7 +1185,7 @@ async function handleSchemes(req, res){
     console.warn('[ankurit] schemes live search failed:', e.message);
     note = e.code === 'no_gemini' ? 'no_gemini' : (e.searchRefused ? 'search_off' : 'search_failed');
     try{ out = extractJSON(await plainAI(system.replace('Use Google Search to check', 'Use your best knowledge of'), prompt)); }catch(e2){ out = null; }
-    if(!out) return sendJSON(res, 502, {error: 'AI could not prepare the scheme list right now. Please try again.', code: 'ai_failed'});
+    if(!out) return sendJSON(res, 502, {error: 'ai_failed', code: 'ai_failed'});
   }
   const schemes = (Array.isArray(out.schemes) ? out.schemes : []).slice(0, 14).map(function(s){
     const arr = function(v){ return (Array.isArray(v) ? v : (v ? [v] : [])).map(function(x){ return String(x).slice(0, 300); }).filter(Boolean).slice(0, 20); };
@@ -1161,6 +1238,7 @@ async function schemeUpdates(body, res){
   }
 }
 
+const zlib = require('zlib'), zcache = new Map();
 function serveStatic(req, res){
   let p;
   try{ p = decodeURIComponent(new URL(req.url, 'http://x').pathname); }catch(e){ res.writeHead(400); return res.end('Bad request'); }
@@ -1168,9 +1246,16 @@ function serveStatic(req, res){
   const file = path.normalize(path.join(PUBLIC_DIR, p));
   if(!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end('Forbidden'); }
   fs.readFile(file, function(e, data){
-    if(e){ res.writeHead(404, {'Content-Type': 'text/plain'}); return res.end('Not found'); }
+    if(!e){ const ext0 = path.extname(file); if(/^\.(html|js|css|json|svg|webmanifest|txt)$/.test(ext0) && data.length > 1024 && /\b(br|gzip)\b/.test(String(req.headers['accept-encoding'] || ''))){
+      /* compress text files once and keep them in memory (self-hosting; Vercel compresses by itself) */
+      const enc = /\bbr\b/.test(String(req.headers['accept-encoding'])) ? 'br' : 'gzip', ck = file + '|' + enc + '|' + data.length;
+      let z = zcache.get(ck); if(!z){ z = enc === 'br' ? zlib.brotliCompressSync(data, {params: {[zlib.constants.BROTLI_PARAM_QUALITY]: 9}}) : zlib.gzipSync(data, {level: 9}); zcache.set(ck, z); if(zcache.size > 60) zcache.delete(zcache.keys().next().value); }
+      res.writeHead(200, Object.assign({'Content-Type': MIME[ext0] || 'application/octet-stream', 'Content-Encoding': enc, 'Vary': 'Accept-Encoding', 'Cache-Control': (ext0 === '.html' || ext0 === '.js' || ext0 === '.css' || ext0 === '.webmanifest' || p === '/sw.js') ? 'no-cache' : 'public, max-age=86400'}, SEC_HEADERS));
+      return res.end(req.method === 'HEAD' ? undefined : z);
+    } }
+    if(e){ res.writeHead(404, Object.assign({'Content-Type': 'text/plain; charset=utf-8'}, SEC_HEADERS)); return res.end('Not found'); }
     const ext = path.extname(file);
-    res.writeHead(200, {'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': (ext === '.html' || ext === '.js' || ext === '.css') ? 'no-cache' : 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff'});
+    res.writeHead(200, Object.assign({'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': (ext === '.html' || ext === '.js' || ext === '.css' || ext === '.webmanifest' || p === '/sw.js') ? 'no-cache' : 'public, max-age=86400'}, SEC_HEADERS));
     res.end(req.method === 'HEAD' ? undefined : data);
   });
 }
@@ -1180,22 +1265,25 @@ function handler(req, res){
   if(url === '/api/status' && req.method === 'GET'){
     return sendJSON(res, 200, {ai: ANY_AI, vision: GEMINI_KEYS.length > 0 || BACKUPS.some(function(b){ return b.vision; }), provider: GEMINI_KEYS.length ? 'gemini' : (BACKUPS[0] ? BACKUPS[0].name : 'none'), webSearch: WEB_SEARCH && GEMINI_KEYS.length > 0});
   }
-  if(url === '/api/ai' && req.method === 'POST') return handleAI(req, res).catch(function(e){ try{ sendJSON(res, 500, {code: 'upstream_error', message: e.message}); }catch(_){} });
-  if(url === '/api/schemes' && req.method === 'POST'){ if(!rateOk(clientIp(req), 'schemes', 6)) return sendJSON(res, 429, {error: 'Too many requests — wait a minute.', code: 'rate_limited'}); return handleSchemes(req, res).catch(function(e){ console.warn('[ankurit] schemes:', e.message); sendJSON(res, 500, {error: 'Something went wrong. Please try again.'}); }); }
-  if(url === '/api/mandi' && req.method === 'GET'){ if(!rateOk(clientIp(req), 'mandi', 40)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleMandi(req, res).catch(function(e){ console.warn('[ankurit] mandi:', e.message); sendJSON(res, 502, {error: 'Could not reach data.gov.in right now.'}); }); }
-  if(url === '/api/weather' && req.method === 'GET'){ if(!rateOk(clientIp(req), 'wx', 30)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleWeather(req, res).catch(function(e){ sendJSON(res, 502, {error: 'weather_unavailable'}); }); }
-  if(url === '/api/revgeo' && req.method === 'GET'){ if(!rateOk(clientIp(req), 'geo', 20)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleRevGeo(req, res); }
-  if(url === '/api/geosearch' && req.method === 'GET'){ if(!rateOk(clientIp(req), 'geo', 20)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleGeoSearch(req, res); }
-  if(url === '/api/article' && req.method === 'GET'){ if(!rateOk(clientIp(req), 'art', 30)) return sendJSON(res, 429, {text: ''}); return handleArticle(req, res); }
+  if(url === '/api/ai' && req.method === 'POST') return handleAI(req, res).catch(function(e){ console.warn('[ankurit] ai:', e.message); try{ if(res.headersSent){ res.write('data: ' + JSON.stringify({error: {code: 'upstream_error'}}) + '\n\n'); res.end(); } else sendJSON(res, 500, {code: 'upstream_error'}); }catch(_){} });
+  if(url === '/api/schemes' && req.method === 'POST'){ if(!originOk(req)) return sendJSON(res, 403, {code: 'forbidden'}); if(!limitOk(req, 'schemes', 8, 200)) return sendJSON(res, 429, {error: 'rate_limited', code: 'rate_limited'}); return handleSchemes(req, res).catch(function(e){ console.warn('[ankurit] schemes:', e.message); sendJSON(res, 500, {error: 'server_error', code: 'server_error'}); }); }
+  if(url === '/api/mandi' && req.method === 'GET'){ if(!limitOk(req, 'mandi', 40, 1500)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleMandi(req, res).catch(function(e){ console.warn('[ankurit] mandi:', e.message); sendJSON(res, 502, {error: 'unavailable', code: 'unavailable'}); }); }
+  if(url === '/api/weather' && req.method === 'GET'){ if(!limitOk(req, 'wx', 30, 1500)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleWeather(req, res).catch(function(e){ sendJSON(res, 502, {error: 'weather_unavailable'}); }); }
+  if(url === '/api/revgeo' && req.method === 'GET'){ if(!limitOk(req, 'geo', 20, 400)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleRevGeo(req, res); }
+  if(url === '/api/geosearch' && req.method === 'GET'){ if(!limitOk(req, 'geo', 20, 400)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleGeoSearch(req, res); }
+  if(url === '/api/article' && req.method === 'GET'){ if(!limitOk(req, 'art', 30, 1000)) return sendJSON(res, 429, {text: ''}); return handleArticle(req, res); }
   if(url === '/api/cropimgs' && req.method === 'GET' && /[?&]lib=1/.test(req.url)) return sendJSON(res, 200, photoLibrary(), 'public, max-age=300, s-maxage=3600');
-  if(url === '/api/cropimgs' && req.method === 'GET') return getCropImgs().then(function(c){ sendJSON(res, 200, Object.assign({}, c.map, chosenPhotos(), ownPhotos()), Object.keys(c.map).length ? 'public, max-age=600, s-maxage=86400, stale-while-revalidate=604800' : 'no-store'); });
+  if(url === '/api/cropimgs' && req.method === 'GET') return getCropImgs().then(function(c){ sendJSON(res, 200, Object.assign({}, c.map, chosenPhotos(), ownPhotos()), Object.keys(c.map).length ? 'public, max-age=0, must-revalidate, s-maxage=300, stale-while-revalidate=86400' : 'no-store'); });
   if(url === '/api/photocands' && req.method === 'GET'){ const id = String(new URL(req.url, 'http://x').searchParams.get('id') || '').replace(/[^a-z]/g, ''); if(!CROP_WIKI[id]) return sendJSON(res, 400, {error: 'unknown crop'}); return photoCandidates(id).then(function(l){ sendJSON(res, 200, {id: id, photos: l}, ON_VERCEL ? 'public, s-maxage=86400' : 'no-store'); }).catch(function(e){ sendJSON(res, 502, {error: e.message}); }); }
   if(url === '/api/ai-check' && req.method === 'GET') return handleAICheck(req, res);
-  if(url === '/api/news' && req.method === 'GET') return handleNews(req, res).catch(function(e){ sendJSON(res, 200, {updated: 0, items: [], sources: [], error: e.message}); });
+  if(url === '/api/news' && req.method === 'GET') return handleNews(req, res).catch(function(e){ console.warn('[ankurit] news:', e.message); sendJSON(res, 200, {updated: 0, items: [], sources: [], error: 'news_unavailable'}); });
+  if(url.indexOf('/api/') === 0) return sendJSON(res, 404, {error: 'not_found'});
   if(req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res);
-  res.writeHead(405); res.end();
+  res.writeHead(405, SEC_HEADERS); res.end();
 }
 module.exports = handler;
+/* used by tools/get-crop-photos.js (same photo picker as the app) */
+module.exports.photoTools = {CROP_WIKI: CROP_WIKI, rankedPhotos: rankedPhotos, photoQuery: photoQuery, ownPhotos: ownPhotos, PUBLIC_DIR: PUBLIC_DIR};
 
 /* Running on your own computer / server:  node server.js */
 if(require.main === module) http.createServer(handler).listen(PORT, function(){

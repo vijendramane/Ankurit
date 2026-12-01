@@ -3,7 +3,17 @@
 /* ---------- state ---------- */
 var LSK = 'ankurit.v1.';
 function lsGet(k, d){ try{ var v = localStorage.getItem(LSK + k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
-function lsSet(k, v){ try{ localStorage.setItem(LSK + k, JSON.stringify(v)); }catch(e){} }
+/* Saving on the phone. If phone storage is full, re-creatable caches are cleared first and the save is retried;
+   only if the farmer's own data still cannot be saved, they are told once (never a silent loss). */
+var LS_CACHE = ['cimg', 'lib', 'pdinfo', 'orgai', 'yupd', 'pr', 'wx', 'lastErr', 'mk', 'prui'];
+var LS_OWN = ['cycles', 'reports', 'soils', 'yprof', 'ydocs', 'photoPick', 'soilDraft'];
+function lsSet(k, v){
+  var str; try{ str = JSON.stringify(v); }catch(e){ return false; }
+  try{ localStorage.setItem(LSK + k, str); return true; }catch(e){}
+  for(var i = 0; i < LS_CACHE.length; i++){ if(LS_CACHE[i] === k) continue; try{ localStorage.removeItem(LSK + LS_CACHE[i]); localStorage.setItem(LSK + k, str); return true; }catch(x){} }
+  if(LS_OWN.indexOf(k) > -1 && Date.now() - (lsSet.warnedAt || 0) > 60000){ lsSet.warnedAt = Date.now(); setTimeout(function(){ try{ toast(t('msg_storage'), 'long'); }catch(x){} }, 0); }
+  return false;
+}
 var S = {
   lang: lsGet('lang', 'mr'), state: lsGet('state', 'Maharashtra'), district: lsGet('district', ''),
   cycles: lsGet('cycles', []), store: 'local', uid: null, db: null,
@@ -122,7 +132,27 @@ function md(src){
 
 /* ---------- capabilities ---------- */
 function use(n){ try{ return (window.ANK && window.ANK[n]) ? Promise.resolve(window.ANK[n]()).catch(function(){ return null; }) : Promise.resolve(null); }catch(e){ return Promise.resolve(null); } }
-function aiMsg(e){ var c = e && e.code; if(c === 'busy') return t('err_busy'); if(c === 'upstream_error' && e.message) return t('err') + ' (' + String(e.message).slice(0, 120) + ')'; if(c === 'rate_limited') return t('err_rate'); if(c === 'image_rejected' || c === 'images_unavailable') return t('err_img'); if(c === 'not_granted' || c === 'sampling_disabled' || c === 'not_declared' || c === 'capability_disabled' || c === 'capability_removed') return t('ai_off'); return t('err'); }
+/* outside links: only real web addresses (blocks javascript:, data: …) */
+function safeUrl(u){ u = String(u || '').trim(); return /^https?:\/\//i.test(u) ? u : '#'; }
+/* One place that turns any failure into a calm message for farmers (never technical text). */
+function isOffline(e){ if(navigator.onLine === false) return true; var m = String((e && (e.message || e)) || ''); return (e && e.code === 'offline') || /Failed to fetch|NetworkError|Load failed|network ?error|ERR_INTERNET|ERR_NETWORK|net::/i.test(m); }
+function netMsg(e, what){
+  if(isOffline(e)) return t('msg_offline');
+  if(e && (e.name === 'TimeoutError' || e.code === 'timeout')) return t('v7_slow');
+  if(e && (e.code === 'rate_limited' || e.status === 429)) return t('err_rate');
+  return what ? t('msg_service', {s: what}) : t('err');
+}
+function aiMsg(e){
+  var c = e && e.code;
+  if(isOffline(e)) return t('msg_offline');
+  if(e && e.name === 'TimeoutError') return t('v7_slow');
+  if(c === 'busy') return t('err_busy');
+  if(c === 'rate_limited') return t('err_rate');
+  if(c === 'image_rejected' || c === 'images_unavailable' || c === 'too_large') return t('err_img');
+  if(c === 'not_granted' || c === 'sampling_disabled' || c === 'not_declared' || c === 'capability_disabled' || c === 'capability_removed' || c === 'forbidden') return t('ai_off');
+  if(c === 'empty_completion' || c === 'invalid_json' || c === 'upstream_error') return t('msg_ai_fail');
+  return t('msg_ai_fail');
+}
 /* ---------- AI prompt building blocks ----------
    One expert persona (system instruction) + context + strict language rule.
    Every feature adds its own task and output format on top. */
@@ -247,11 +277,11 @@ function shell(){
 }
 
 /* ---------- views ---------- */
-function cropImg(c){ return S.photoPick && S.photoPick[c.id] ? S.photoPick[c.id] : (S.cimg && S.cimg[c.id] ? S.cimg[c.id] : ''); }
+function cropImg(c){ var own = S.cimg && S.cimg[c.id]; if(own && own.indexOf('/img/crops/') === 0) return own; return S.photoPick && S.photoPick[c.id] ? S.photoPick[c.id] : (own || ''); }
 function imgTag(src, cls){ return '<img src="' + esc(src) + '" alt="" loading="lazy" referrerpolicy="no-referrer"' + (cls ? ' class="' + cls + '"' : '') + ' onerror="this.remove()">'; }
 function cropDot(c, big){ var src = sized(cropImg(c), big ? 500 : 330); return '<span class="' + (big ? 'cbig' : 'cdot') + '" style="background:' + CATCOL[c.cat] + '" aria-hidden="true">' + esc(first(L(c.n))) + (src ? imgTag(src) : '') + '</span>'; }
 function cropPhoto(c){ var src = sized(cropImg(c), 960); return '<div class="cph" style="background:' + CATCOL[c.cat] + '"><span>' + esc(first(L(c.n))) + '</span>' + (src ? imgTag(src) : '') + '</div>'; }
-function loadCropImgs(){ fetch('/api/cropimgs').then(function(r){ return r.ok ? r.json() : {}; }).then(function(m){ if(m && Object.keys(m).length){ var changed = JSON.stringify(m) !== JSON.stringify(S.cimg); S.cimg = m; lsSet('cimg', m); if(changed) softRender(); } }).catch(function(){}); }
+function loadCropImgs(){ fetch('/api/cropimgs', {cache: 'no-cache'}).then(function(r){ return r.ok ? r.json() : {}; }).then(function(m){ if(m && Object.keys(m).length){ var changed = JSON.stringify(m) !== JSON.stringify(S.cimg); S.cimg = m; lsSet('cimg', m); if(changed) softRender(); } }).catch(function(){}); }
 function locBox(){
   var ds = DISTRICTS[S.state];
   return '<div class="loc"><span class="lbl">' + esc(t('location')) + '</span>' +
@@ -487,23 +517,30 @@ function vCycle(id){
   if(tab === 'plan') h += planTab(c);
   if(tab === 'exp'){
     h += '<div class="card pad" style="margin-bottom:16px"><form id="expform" class="grid g4" style="align-items:end"><label class="f">' + esc(t('category')) + '<select class="inp" name="cat">' + EXPCATS.map(function(k){ return '<option value="' + k + '">' + esc(t('ec_' + k)) + '</option>'; }).join('') + '</select></label><label class="f">' + esc(t('amount')) + '<input class="inp" type="number" name="amt" min="1" step="1" required></label><label class="f">' + esc(t('date')) + '<input class="inp" type="date" name="date" value="' + isoDate(today0()) + '"></label><label class="f">' + esc(t('note')) + '<input class="inp" name="note" maxlength="80"></label></form><button class="btn bp" style="margin-top:14px" data-act="addexp" data-v="' + c.id + '">' + I('plus') + esc(t('add_exp')) + '</button></div>';
-    var ex = (c.exp || []).slice().sort(function(a, b){ return a.date < b.date ? 1 : -1; });
+    var ex = (c.exp || []).slice().sort(function(a, b){ return a.date < b.date ? 1 : -1; }); var exAll = ex.length; ex = capList(c.id, 'exp', ex);
     h += '<div class="card lst">' + (ex.length ? ex.map(function(e){ return '<div class="li"><span class="ico g" style="width:40px;height:40px;border-radius:12px">' + I('rupee') + '</span><div class="tx"><b>' + esc(t('ec_' + e.cat)) + '</b><span>' + esc(fmtD(parseD(e.date)) + (e.note ? ' · ' + e.note : '')) + '</span></div><span class="amt">' + rs(e.amt) + '</span><button class="xbtn" data-act="delrow" data-k="exp" data-v="' + e.id + '" aria-label="' + esc(t('delete')) + '">' + I('trash') + '</button></div>'; }).join('') : '<div class="empty">' + esc(t('no_entries')) + '</div>') + '</div>';
+    h += moreBtn(c.id, 'exp', exAll);
   }
   if(tab === 'inc'){
     var tq = {}; (c.inc || []).forEach(function(e){ tq[e.unit] = (tq[e.unit] || 0) + (+e.qty || 0); });
     h += '<div class="card pad" style="margin-bottom:16px"><form id="incform" class="grid g4" style="align-items:end"><label class="f">' + esc(t('qty')) + '<input class="inp" type="number" name="qty" min="0.01" step="0.01" required></label><label class="f">&nbsp;<select class="inp" name="unit" aria-label="unit">' + ['quintal','kg','ton'].map(function(u){ return '<option value="' + u + '">' + esc(t(u)) + '</option>'; }).join('') + '</select></label><label class="f">' + esc(t('rate')) + '<input class="inp" type="number" name="rate" min="0" step="1" required></label><label class="f">' + esc(t('date')) + '<input class="inp" type="date" name="date" value="' + isoDate(today0()) + '"></label><label class="f" style="grid-column:1/-1">' + esc(t('buyer')) + '<input class="inp" name="buyer" maxlength="60"></label></form><button class="btn bp" style="margin-top:14px" data-act="addinc" data-v="' + c.id + '">' + I('plus') + esc(t('add_inc')) + '</button></div>';
     if(Object.keys(tq).length) h += '<div class="note g" style="margin-bottom:14px">' + I('sprout') + '<span><b>' + esc(t('yield_total')) + ':</b> ' + Object.keys(tq).map(function(u){ return num(tq[u]) + ' ' + esc(t(u)); }).join(' + ') + (c.area ? ' · ' + Object.keys(tq).map(function(u){ return num(tq[u] / c.area) + ' ' + esc(t(u)) + '/' + esc(t('acre')); }).join(' + ') : '') + '</span></div>';
-    var inc = (c.inc || []).slice().sort(function(a, b){ return a.date < b.date ? 1 : -1; });
+    var inc = (c.inc || []).slice().sort(function(a, b){ return a.date < b.date ? 1 : -1; }); var incAll = inc.length; inc = capList(c.id, 'inc', inc);
     h += '<div class="card lst">' + (inc.length ? inc.map(function(e){ return '<div class="li"><span class="ico s" style="width:40px;height:40px;border-radius:12px">' + I('sprout') + '</span><div class="tx"><b>' + num(e.qty) + ' ' + esc(t(e.unit)) + ' × ' + rs(e.rate) + '</b><span>' + esc(fmtD(parseD(e.date)) + (e.buyer ? ' · ' + e.buyer : '')) + '</span></div><span class="amt" style="color:var(--g)">' + rs(e.qty * e.rate) + '</span><button class="xbtn" data-act="delrow" data-k="inc" data-v="' + e.id + '" aria-label="' + esc(t('delete')) + '">' + I('trash') + '</button></div>'; }).join('') : '<div class="empty">' + esc(t('no_entries')) + '</div>') + '</div>';
+    h += moreBtn(c.id, 'inc', incAll);
   }
   if(tab === 'diary'){
     h += '<div class="card pad" style="margin-bottom:16px"><form id="logform" class="grid g3" style="align-items:end"><label class="f">' + esc(t('activity')) + '<select class="inp" name="act">' + ACTS.map(function(k){ return '<option value="' + k + '">' + esc(t('ac_' + k)) + '</option>'; }).join('') + '</select></label><label class="f">' + esc(t('date')) + '<input class="inp" type="date" name="date" value="' + isoDate(today0()) + '"></label><label class="f">' + esc(t('note')) + '<input class="inp" name="note" maxlength="300"></label></form><button class="btn bp" style="margin-top:14px" data-act="addlog" data-v="' + c.id + '">' + I('plus') + esc(t('add_entry')) + '</button></div>';
-    var lg = (c.log || []).slice().sort(function(a, b){ return a.date < b.date ? 1 : -1; });
+    var lg = (c.log || []).slice().sort(function(a, b){ return a.date < b.date ? 1 : -1; }); var lgAll = lg.length; lg = capList(c.id, 'log', lg);
     h += '<div class="card lst">' + (lg.length ? lg.map(function(e){ return '<div class="li" style="align-items:flex-start"><span class="ico b" style="width:40px;height:40px;border-radius:12px">' + I(e.act === 'scan' ? 'camera' : 'cal') + '</span><div class="tx"><b>' + esc(t('ac_' + e.act)) + ' · <span class="mu2" style="font-weight:500">' + esc(fmtD(parseD(e.date))) + '</span></b><span style="white-space:pre-wrap;color:var(--mu)">' + esc(e.note || '') + '</span></div><button class="xbtn" data-act="delrow" data-k="log" data-v="' + e.id + '" aria-label="' + esc(t('delete')) + '">' + I('trash') + '</button></div>'; }).join('') : '<div class="empty">' + esc(t('no_entries')) + '</div>') + '</div>';
+    h += moreBtn(c.id, 'log', lgAll);
   }
   return h;
 }
+/* long lists (years of diary / expenses): show the latest 60, then 60 more per tap — keeps old phones fast */
+S.listMore = {};
+function capList(cid, k, arr){ var n = S.listMore[cid + k] || 60; return arr.length > n ? arr.slice(0, n) : arr; }
+function moreBtn(cid, k, total){ var n = S.listMore[cid + k] || 60; return total > n ? '<div style="text-align:center;margin:12px 0"><button class="btn bs" data-act="listmore" data-v="' + cid + '" data-k="' + k + '">' + esc(t('show_more', {n: num(total - n, 0)})) + '</button></div>' : ''; }
 function catBars(c){
   var by = {}, tot = 0; (c.exp || []).forEach(function(e){ by[e.cat] = (by[e.cat] || 0) + (+e.amt || 0); tot += (+e.amt || 0); });
   var ks = Object.keys(by).sort(function(a, b){ return by[b] - by[a]; });
@@ -602,8 +639,11 @@ function loadNews(force){
   use('news').then(function(fn){
     if(!fn) throw new Error('no news');
     return fn(force);
-  }).then(function(d){ S.news = {items: (d && d.items) || [], updated: (d && d.updated) || Date.now(), at: Date.now()}; S.newsErr = null; })
-    .catch(function(){ S.newsErr = t('news_err'); })
+  }).then(function(d){ var items = (d && d.items) || [];
+      /* the server answered but no source had news (all feeds down): keep any older list and say so, never "loading" forever */
+      if(!items.length){ S.newsErr = t('news_err'); if(S.news && S.news.items && S.news.items.length) return; S.news = {items: [], updated: Date.now(), at: Date.now() - 9 * 60000}; return; }
+      S.news = {items: items, updated: (d && d.updated) || Date.now(), at: Date.now()}; S.newsErr = null; })
+    .catch(function(e){ S.newsErr = isOffline(e) ? t('msg_offline') : t('news_err'); })
     .then(function(){ S.newsBusy = false; var v = route().v; if(v === 'news' && (force || !had)) render(); if(v === 'home'){ var hn = $('#homenews'); if(hn) hn.innerHTML = homeNews(); } });
 }
 function newsAuto(){ if(newsNeeded() && !S.newsBusy && !(S.newsErr && Date.now() - (S.newsTry || 0) < 30000)) setTimeout(function(){ loadNews(false); }, 0); }
@@ -616,15 +656,59 @@ function newsList(){
 function newsImg(n, cls){
   var col = NEWSCOL[n.cat] || NEWSCOL.other, ph = '<div class="nph" style="background:' + col + '">' + I(n.cat === 'weather' ? 'sun' : (n.cat === 'market' ? 'rupee' : (n.cat === 'livestock' ? 'drop' : (n.cat === 'tech' ? 'spark' : 'news')))) + '<span>' + esc(n.source) + '</span></div>';
   if(!n.image) return '<div class="' + cls + '">' + ph + '</div>';
-  var eager = cls === 'rbg' && n.__i < 2;
-  return '<div class="' + cls + '"><img src="' + esc(sized(n.image, 1280)) + '" alt="" ' + (eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"') + ' decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add(\'noimg\');this.remove()">' + ph + '</div>';
+  var eager = cls === 'rbg' && n.__i < 2, src = esc(safeUrl(sized(n.image, 1280))), load = (eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"') + ' decoding="async" referrerpolicy="no-referrer"';
+  /* full-screen card: the whole photo, sharp and never stretched, on a soft blurred copy of itself */
+  if(cls === 'rbg') return '<div class="rbg" data-nid="' + esc(n.id) + '"><img class="rbk" src="' + src + '" alt="" aria-hidden="true" ' + load + '><div class="rfgw"><img class="rfg" src="' + src + '" alt="" ' + load + ' onerror="newsImgFail(this)"></div>' + ph + '</div>';
+  return '<div class="' + cls + '" data-nid="' + esc(n.id) + '"><img src="' + src + '" alt="" ' + load + ' onerror="newsImgFail(this)">' + ph + '</div>';
 }
+/* A news photo that is too small to look sharp is replaced by the article's own large photo (asked once per story);
+   if no bigger photo exists it is shown smaller instead of being blown up into a blur. A broken photo falls back to the big one, then to the card colour. */
+var NEWSIMG = {};
+function newsBig(id){
+  var n = newsById(id); if(!n || !n.url) return Promise.resolve('');
+  if(NEWSIMG[id]) return NEWSIMG[id];
+  NEWSIMG[id] = fetch('/api/article?url=' + encodeURIComponent(n.url)).then(function(r){ return r.ok ? r.json() : {}; }).then(function(j){
+    if(j && j.text && !(S.nart[id] && S.nart[id].text)) S.nart[id] = {text: String(j.text)};
+    return j && /^https?:\/\//.test(j.image || '') && j.image !== n.image ? j.image : '';
+  }).catch(function(){ return ''; });
+  return NEWSIMG[id];
+}
+function newsSwap(box, url){
+  var n = newsById(box.getAttribute('data-nid')); if(n){ n.image = url; n.imgUp = true; }
+  Array.prototype.forEach.call(box.querySelectorAll('img'), function(im){ im.classList.remove('ld', 'bad', 'small', 'tiny'); im.src = url; });
+  box.classList.remove('noimg');
+}
+function newsImgCheck(im){
+  var box = im.closest('[data-nid]'); if(!box) return;
+  var id = box.getAttribute('data-nid'), n = newsById(id), w = im.naturalWidth || 0, need = Math.min(1100, Math.round(box.clientWidth * Math.min(window.devicePixelRatio || 1, 2) * 0.9));
+  if(w && w < need && n && !n.imgUp){ n.imgUp = true; newsBig(id).then(function(u){ if(!u) return sizeNote(im, w); var t = new Image(); t.referrerPolicy = 'no-referrer'; t.onload = function(){ if(t.naturalWidth > w * 1.2) newsSwap(box, u); else sizeNote(im, w); }; t.onerror = function(){ sizeNote(im, w); }; t.src = u; }); return; }
+  sizeNote(im, w);
+}
+function sizeNote(im, w){
+  var box = im.parentNode, h = im.naturalHeight || 0;
+  /* card / reader: if the photo's shape is far from the frame's, show all of it on a soft blurred copy instead of zooming in */
+  if(box && box.classList && (box.classList.contains('nimg') || box.classList.contains('nrimg')) && w && h){
+    var fr = box.clientWidth / Math.max(1, box.clientHeight), ar = w / h, off = Math.abs(ar - fr) / fr > 0.22, small = w < box.clientWidth * 0.9;
+    box.classList.toggle('fitc', off || small);
+    if(off || small) box.style.setProperty('--nbg', 'url("' + String(im.currentSrc || im.src).replace(/["\\\n]/g, '') + '")');
+    return;
+  }
+  if(!im.classList.contains('rfg')) return;
+  var pw = im.parentNode, ph = pw ? pw.clientHeight : 0, pww = pw ? pw.clientWidth : 0, nh = im.naturalHeight || 0;
+  if(w && nh && pww && ph){ var blow = Math.max(pww / w, ph / nh) * Math.min(window.devicePixelRatio || 1, 2), pr = pww / ph, ir = w / nh, shown = Math.min(pr / ir, ir / pr); im.classList.toggle('fitc', blow > 1.9 || shown < 0.45); im.classList.toggle('tiny', blow > 1.9 && w < 360); }
+  return; im.classList.toggle('tiny', w > 0 && w < 360); im.classList.toggle('small', w >= 360 && w < 560); }
+window.newsImgFail = function(im){
+  var box = im.closest('[data-nid]'); if(!box) return; var id = box.getAttribute('data-nid'), n = newsById(id);
+  if(n && !n.imgFailUp){ n.imgFailUp = true; n.imgUp = true; newsBig(id).then(function(u){ if(u) newsSwap(box, u); else { box.classList.add('noimg'); Array.prototype.forEach.call(box.querySelectorAll('img'), function(x){ x.remove(); }); } }); return; }
+  box.classList.add('noimg'); Array.prototype.forEach.call(box.querySelectorAll('img'), function(x){ x.remove(); });
+};
+document.addEventListener('load', function(e){ var el = e.target; if(el && el.tagName === 'IMG' && (el.classList.contains('rfg') || (el.parentNode && el.parentNode.classList && (el.parentNode.classList.contains('nimg') || el.parentNode.classList.contains('nrimg'))))) newsImgCheck(el); }, true);
 function newsChip(n){ return '<span class="nchip" style="--c:' + (NEWSCOL[n.cat] || NEWSCOL.other) + '">' + esc(t('nc_' + n.cat)) + '</span>'; }
 function newsCard(n){
   var ai = S.newsAI[n.id];
   return '<article class="ncard" id="n-' + esc(n.id) + '">' + newsImg(n, 'nimg') + '<div class="nbody"><div class="nmeta">' + newsChip(n) + '<span>' + esc(n.source) + ' · ' + esc(ago(n.date)) + '</span></div>' +
-    '<h3><a href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(n.title) + '</a></h3>' + (n.summary ? '<p class="clamp3">' + esc(n.summary) + '</p>' : '') + '</div>' +
-    '<div class="nbody nfoot"><div class="nact"><a class="btn bs bsm" href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(t('news_read')) + I('ext') + '</a>' +
+    '<h3><a href="' + esc(safeUrl(n.url)) + '" target="_blank" rel="noopener">' + esc(n.title) + '</a></h3>' + (n.summary ? '<p class="clamp3">' + esc(n.summary) + '</p>' : '') + '</div>' +
+    '<div class="nbody nfoot"><div class="nact"><a class="btn bs bsm" href="' + esc(safeUrl(n.url)) + '" target="_blank" rel="noopener">' + esc(t('news_read')) + I('ext') + '</a>' +
     (S.sample ? '<button class="btn bg bsm" data-act="newsai" data-v="' + esc(n.id) + '"' + (ai && ai.busy ? ' disabled' : '') + '>' + I('spark') + esc(t('news_ai')) + '</button>' : '') + '</div>' +
     (ai ? '<div class="naibox md">' + (ai.text ? md(ai.text) : '') + (ai.busy ? '<div class="load" style="padding:6px 0"><span class="spin"></span>' + (ai.text ? '' : esc(t('thinking'))) + '</div>' : '') + (ai.err ? '<div class="note r">' + I('alert') + esc(ai.err) + '</div>' : '') + (!ai.busy && ai.text ? '<p class="xs mu2" style="margin:8px 0 0">' + esc(t('news_ai_note')) + '</p>' : '') + '</div>' : '') +
     '</div></article>';
@@ -670,14 +754,14 @@ function reelItem(n, i, total){
     '<div class="rside">' + (S.sample ? '<button type="button" data-act="newsai" data-v="' + esc(n.id) + '"' + (ready ? ' class="ready"' : '') + '>' + I('spark') + '<small>' + esc(t('news_ai_btn')) + '</small></button>' : '') +
       (S.tts ? '<button type="button" data-act="speak" data-v="nread' + esc(n.id) + '"' + (spk ? ' class="on"' : '') + '>' + I(spk ? 'stop' : 'vol') + '<small>' + esc(spk ? t('stop') : t('listen')) + '</small></button>' : '') +
       '<button type="button" data-act="newsshare" data-v="' + esc(n.id) + '">' + I('share') + '<small>' + esc(t('share')) + '</small></button>' +
-      '<a href="' + esc(n.url) + '" target="_blank" rel="noopener">' + I('ext') + '<small>' + esc(t('news_open')) + '</small></a></div>' +
+      '<a href="' + esc(safeUrl(n.url)) + '" target="_blank" rel="noopener">' + I('ext') + '<small>' + esc(t('news_open')) + '</small></a></div>' +
     (i === 0 && total > 1 ? '<div class="rswipe">' + I('chev', 'up') + esc(t('news_swipe')) + '</div>' : '') + '</article>';
 }
 function newsSheet(){
   var id = S.newsSheet, n = id && newsById(id), ai = id && S.newsAI[id]; if(!n || !ai) return '';
   return '<div class="nsbg" data-act="nsclose"></div><div class="nsheet" role="dialog" aria-label="' + esc(t('news_ai_s')) + '"><div class="nsgrab"></div><div class="nshd"><span class="ico g">' + I('spark') + '</span><div><b>' + esc(t('news_ai_s')) + '</b><small>' + esc(n.title) + '</small></div><button class="xbtn" data-act="nsclose" aria-label="' + esc(t('close')) + '">' + I('x') + '</button></div>' +
     '<div class="nsbody md" id="nsbody">' + (ai.text ? md(ai.text) : '') + (ai.busy ? '<div class="load" style="padding:6px 0"><span class="spin"></span>' + (ai.text ? '' : esc(t('thinking'))) + '</div>' : '') + (ai.err ? '<div class="note r">' + I('alert') + esc(ai.err) + '</div><button class="btn bs bsm" style="margin-top:10px" data-act="newsairetry" data-v="' + esc(id) + '">' + I('refresh') + esc(t('news_refresh')) + '</button>' : '') + (!ai.busy && ai.text ? '<p class="xs mu2" style="margin:10px 0 0">' + esc(t('news_ai_note')) + '</p>' : '') + '</div>' +
-    (!ai.busy && ai.text ? '<div class="nsft">' + (S.tts ? '<button class="btn bs bsm" data-act="speak" data-v="newsai' + esc(id) + '">' + I(S.speakingId === 'newsai' + id ? 'stop' : 'vol') + esc(S.speakingId === 'newsai' + id ? t('stop') : t('listen')) + '</button>' : '') + '<button class="btn bs bsm" data-act="download" data-v="news' + esc(id) + '" aria-label="' + esc(t('download')) + '">' + I('download') + 'PDF</button>' + '<a class="btn bp bsm" href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(t('news_full')) + I('ext') + '</a></div>' : '') + '</div>';
+    (!ai.busy && ai.text ? '<div class="nsft">' + (S.tts ? '<button class="btn bs bsm" data-act="speak" data-v="newsai' + esc(id) + '">' + I(S.speakingId === 'newsai' + id ? 'stop' : 'vol') + esc(S.speakingId === 'newsai' + id ? t('stop') : t('listen')) + '</button>' : '') + '<button class="btn bs bsm" data-act="download" data-v="news' + esc(id) + '" aria-label="' + esc(t('download')) + '">' + I('download') + 'PDF</button>' + '<a class="btn bp bsm" href="' + esc(safeUrl(n.url)) + '" target="_blank" rel="noopener">' + esc(t('news_full')) + I('ext') + '</a></div>' : '') + '</div>';
 }
 function patchSheet(){ var nr = $('#nrai'); if(nr && S.nread) nr.innerHTML = nrAI(S.nread); var s = $('#nsheet'); if(!s) return; var b = $('#nsbody'), st = b ? b.scrollTop : 0, nearEnd = b && b.scrollTop + b.clientHeight >= b.scrollHeight - 30; s.innerHTML = newsSheet(); var nb = $('#nsbody'); if(nb) nb.scrollTop = nearEnd ? nb.scrollHeight : st; }
 function nextHeads(i){ var l = newsList().slice(i + 1, i + 4); if(!l.length) return ''; return '<div class="rnext"><small>' + esc(t('news_next_h')) + '</small>' + l.map(function(n, j){ return '<button type="button" data-act="reelnext" data-v="' + (i + 1 + j) + '"><span class="rnd" style="background:' + (NEWSCOL[n.cat] || NEWSCOL.other) + '"></span><span>' + esc(n.title) + '</span></button>'; }).join('') + '</div>'; }
@@ -687,11 +771,11 @@ function sizeReels(){ var r = $('#reels'); if(!r) return; if(r.style.height) r.s
 var FITS = ['f1', 'f2', 'f3', 'f4'];
 function fitReel(el){
   var tx = el.querySelector('.rtx'); if(!tx || !el.clientHeight) return;
-  var top = document.querySelector('.rtop'), topH = top ? top.getBoundingClientRect().height : 60;
-  var avail = el.clientHeight - topH - 12;
+  var er = el.getBoundingClientRect(), sw = el.querySelector('.rswipe'), limit = er.bottom - (sw ? 30 : 14);
   FITS.forEach(function(f){ el.classList.remove(f); });
-  for(var i = 0; i < FITS.length && tx.getBoundingClientRect().top - el.getBoundingClientRect().top < topH + 4; i++) el.classList.add(FITS[i]);
-  el.classList.toggle('fitok', tx.offsetHeight <= avail);
+  /* photo = top half, news = bottom half: take away summary lines, then shrink the headline, until everything fits */
+  for(var i = 0; i < FITS.length && tx.getBoundingClientRect().bottom > limit; i++) el.classList.add(FITS[i]);
+  el.classList.toggle('fitok', tx.getBoundingClientRect().bottom <= limit + 1);
 }
 function fitReels(){ var r = $('#reels'); if(!r) return; Array.prototype.forEach.call(r.querySelectorAll('.reel'), fitReel); }
 var reelObs = null;
@@ -958,7 +1042,7 @@ function loadWx(force){
   S.wxBusy = true; S.wxErr = null;
   fetch('/api/weather?' + q).then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error || 'HTTP ' + r.status); return j; }); })
     .then(function(j){ j.q = q; j.got = Date.now(); S.wx = j; lsSet('wx', j); })
-    .catch(function(e){ S.wxErr = String(e.message || e) === 'location_not_found' ? t('wx_noloc') : t('wx_err'); })
+    .catch(function(e){ S.wxErr = String(e.message || e) === 'location_not_found' ? t('wx_noloc') : (isOffline(e) ? t('msg_offline') : (e && e.name === 'TimeoutError' ? t('v7_slow') : t('wx_err'))); })
     .then(function(){ S.wxBusy = false; patchWx(); });
 }
 function patchWx(){
@@ -1125,7 +1209,7 @@ function menuBody(){
     '<a class="mrow" href="https://enam.gov.in" target="_blank" rel="noopener">' + I('rupee') + '<span><b>' + esc(t('link_enam')) + '</b></span>' + I('ext') + '</a>' +
     '<a class="mrow" href="https://soilhealth.dac.gov.in" target="_blank" rel="noopener">' + I('layers') + '<span><b>' + esc(t('link_shc')) + '</b></span>' + I('ext') + '</a></div>';
   if(installEvt && !isStandalone()) h += '<div class="msec"><button class="mrow inst" data-act="install">' + I('download') + '<span><b>' + esc(t('v7_install')) + '</b><small>' + esc(t('v7_install_d')) + '</small></span>' + I('chev', 'chev') + '</button></div>';
-  h += '<div class="msec"><a class="mrow" href="#photos" data-act="close">' + I('camera') + '<span><b>' + esc(t('ph_h')) + '</b><small>' + esc(t('ph_menu_d')) + '</small></span>' + I('chev', 'chev') + '</a></div>';
+  if(lsGet('owner', false)) h += '<div class="msec"><a class="mrow" href="#photos" data-act="close">' + I('camera') + '<span><b>' + esc(t('ph_h')) + '</b><small>' + esc(t('ph_menu_d')) + '</small></span>' + I('chev', 'chev') + '</a></div>';
   h += '<div class="msec"><button class="mrow danger" data-act="cleardata">' + I('trash') + '<span><b>' + esc(t('clear_data')) + '</b><small>' + esc(t('clear_data_d')) + '</small></span></button>' +
     '<p class="xs mu2" style="margin:12px 4px 0">' + esc(t('about_d')) + '</p></div>';
   return h;
@@ -1166,8 +1250,24 @@ function softRender(){
   var el = id ? document.getElementById(id) : (asel ? document.querySelector(asel) : null);
   if(el){ el.focus(); try{ if(sel) el.setSelectionRange(sel[0], sel[1]); }catch(e){} }
 }
-function modal(html){ closeModal(); var d = document.createElement('div'); d.id = 'modalwrap'; d.innerHTML = html; document.body.appendChild(d); var f = $('input,select', d); if(f) f.focus(); }
-function closeModal(){ var m = $('#modalwrap'); if(m) m.remove(); }
+var modalOpener = null;
+function modal(html){
+  var keep = document.activeElement; closeModal(true); modalOpener = keep && keep !== document.body ? keep : modalOpener;
+  var d = document.createElement('div'); d.id = 'modalwrap'; d.innerHTML = html; document.body.appendChild(d); document.body.classList.add('mopen');
+  var box = $('.box', d) || d; if(!box.hasAttribute('tabindex')) box.setAttribute('tabindex', '-1');
+  /* on phones do not pop the keyboard open by itself; on computers jump to the first field */
+  var fine = window.matchMedia && matchMedia('(pointer: fine)').matches, f = fine ? $('input:not([type=hidden]):not([type=file]),textarea,.pkbtn', d) : null;
+  try{ (f || box).focus({preventScroll: true}); }catch(e){}
+}
+function closeModal(keepOpener){ var m = $('#modalwrap'); if(m){ m.remove(); document.body.classList.remove('mopen'); if(!keepOpener && modalOpener && document.body.contains(modalOpener)){ try{ modalOpener.focus({preventScroll: true}); }catch(e){} } if(!keepOpener) modalOpener = null; } }
+/* keep Tab inside an open sheet */
+document.addEventListener('keydown', function(e){
+  if(e.key !== 'Tab') return; var m = $('#modalwrap'); if(!m || $('#pickwrap')) return;
+  var list = Array.prototype.filter.call(m.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),textarea,[tabindex]:not([tabindex="-1"])'), function(x){ return x.offsetParent !== null && !x.classList.contains('pkhid'); });
+  if(!list.length) return; var first = list[0], last = list[list.length - 1];
+  if(e.shiftKey && (document.activeElement === first || !m.contains(document.activeElement))){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && (document.activeElement === last || !m.contains(document.activeElement))){ e.preventDefault(); first.focus(); }
+});
 
 /* ---------- events ---------- */
 document.addEventListener('click', function(e){
@@ -1199,7 +1299,7 @@ document.addEventListener('click', function(e){
     case 'prrun': var pc = cyc(v); if(pc) prRun(pc, true); break;
     case 'claimkit': claimKit(); break;
     case 'ckshare': var ct = claimText(); if(navigator.share){ navigator.share({text: ct}).catch(function(){}); } else { try{ navigator.clipboard.writeText(ct); toast(t('copied')); }catch(e){} } break;
-    case 'cycphotodel': photoDel(v).then(function(){ render(); }); break;
+    case 'cycphotodel': photoDel(v).then(function(){ render(); }).catch(function(){ toast(t('err')); }); break;
     case 'yneed': S.yprof = yRead(); var nd = S.yprof.need, ni2 = nd.indexOf(v); if(ni2 > -1) nd.splice(ni2, 1); else nd.push(v); el.setAttribute('aria-pressed', ni2 < 0); lsSet('yprof', S.yprof); break;
     case 'yfind': yFind(); break;
     case 'yfind2': if(!S.yprof) S.yprof = yDefault(); S.yEdit = true; render(); yFind(); break;
@@ -1537,6 +1637,7 @@ function botAfterRender(){
 
 /* ---------------- crop photo review (pick the right photo for each crop) ---------------- */
 function vPhotos(){
+  lsSet('owner', true);   /* whoever opens #photos is the owner: show the tool in their menu from now on */
   var n = Object.keys(S.photoPick).length;
   var h = '<div class="dhead"><a class="btn bs bsm" href="#home">' + I('arrowl') + esc(t('back')) + '</a></div><div class="ph"><h1>' + esc(t('ph_h')) + '</h1><p>' + esc(t('ph_d')) + '</p></div>';
   h += '<div class="card pad" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:200px"><b>' + esc(t('ph_count', {n: num(n, 0)})) + '</b><div class="sm mu">' + esc(t('ph_how')) + '</div></div><button class="btn bp" data-act="phexport"' + (n ? '' : ' disabled') + '>' + I('download') + 'crop-photos.json</button></div>';
@@ -1552,7 +1653,7 @@ function photoModal(id){
     return '<div class="mhead" style="padding:0 0 10px"><h2 style="font-size:19px">' + esc(L(c.n)) + ' · ' + esc(c.n.en) + '</h2><button class="xbtn" data-act="close" aria-label="' + esc(t('close')) + '">' + I('x') + '</button></div><p class="sm mu" style="margin:0 0 12px">' + esc(t('ph_pick')) + '</p>' + g + (S.photoPick[id] ? '<button class="btn bs bsm" style="margin-top:12px" data-act="phreset" data-v="' + id + '">' + I('refresh') + esc(t('ph_reset')) + '</button>' : ''); }
   modal('<div class="modal" role="dialog" aria-modal="true"><div class="box" id="phbox">' + body() + '</div></div>');
   if(!S.photoCands[id] || S.photoCands[id].err){ S.photoCands[id] = {busy: true};
-    fetch('/api/photocands?id=' + id).then(function(r){ return r.json(); }).then(function(j){ S.photoCands[id] = {list: j.photos || [], err: j.error}; }).catch(function(e){ S.photoCands[id] = {list: [], err: e.message}; })
+    fetch('/api/photocands?id=' + id).then(function(r){ return r.json(); }).then(function(j){ S.photoCands[id] = {list: j.photos || [], err: j.error ? t('ph_none') : ''}; }).catch(function(e){ S.photoCands[id] = {list: [], err: netMsg(e)}; })
       .then(function(){ var b = $('#phbox'); if(b) b.innerHTML = body(); }); }
 }
 function photoExport(){
@@ -1575,7 +1676,7 @@ function loadMandi(force){
   var q = 'crop=' + encodeURIComponent(S.mkCrop) + '&state=' + encodeURIComponent(p.state || '') + '&district=' + encodeURIComponent(p.district || '') + (p.lat ? '&lat=' + p.lat + '&lon=' + p.lon : '') + (S.mkNear ? '&near=1' : '');
   fetch('/api/mandi?' + q).then(function(r){ return r.json().then(function(j){ if(!r.ok){ var e = new Error(j.error || 'HTTP ' + r.status); e.code = j.code; throw e; } return j; }); })
     .then(function(j){ S.mkData[k] = {at: Date.now(), d: j}; if(route().v === 'market') softRender(); })
-    .catch(function(e){ S.mkData[k] = {at: Date.now(), err: e.code === 'no_key' ? t('mk_nokey') : (e.code === 'bad_key' ? t('mk_badkey') : (e.message || t('mk_err')))}; if(route().v === 'market') softRender(); });
+    .catch(function(e){ S.mkData[k] = {at: Date.now(), err: isOffline(e) ? t('msg_offline') : t('mk_err')}; if(route().v === 'market') softRender(); });
 }
 function mkChange(m){ if(!m.prev) return ''; var c = m.modal - m.prev; if(!c) return '<span class="mkd eq">=</span>'; return '<span class="mkd ' + (c > 0 ? 'up' : 'dn') + '">' + (c > 0 ? '▲' : '▼') + num(Math.abs(Math.round(c)), 0) + '</span>'; }
 function mkKm(m){ return m.km == null ? '' : (m.exact ? '' : '≈') + num(m.km, 0) + ' ' + t('km'); }
@@ -1648,11 +1749,13 @@ var PDB = null;
 function pdb(){
   if(PDB) return PDB;
   PDB = new Promise(function(res, rej){
-    try{ var r = indexedDB.open('ankurit-photos', 1); r.onupgradeneeded = function(){ r.result.createObjectStore('p'); }; r.onsuccess = function(){ res(r.result); }; r.onerror = function(){ rej(r.error); }; }catch(e){ rej(e); }
+    setTimeout(function(){ rej(new Error('idb timeout')); }, 8000);
+    try{ if(!window.indexedDB) return rej(new Error('no idb')); var r = indexedDB.open('ankurit-photos', 1); r.onupgradeneeded = function(){ r.result.createObjectStore('p'); }; r.onsuccess = function(){ res(r.result); }; r.onerror = function(){ rej(r.error); }; }catch(e){ rej(e); }
   });
+  PDB.catch(function(){ PDB = null; });   /* a failed open is retried next time */
   return PDB;
 }
-function pdbDo(mode, fn){ return pdb().then(function(db){ return new Promise(function(res, rej){ var tx = db.transaction('p', mode), st = tx.objectStore('p'), out = fn(st); tx.oncomplete = function(){ res(out && out.result); }; tx.onerror = function(){ rej(tx.error); }; }); }); }
+function pdbDo(mode, fn){ return pdb().then(function(db){ return new Promise(function(res, rej){ var tx = db.transaction('p', mode), st = tx.objectStore('p'), out = fn(st); tx.oncomplete = function(){ res(out && out.result); }; tx.onerror = function(){ rej(tx.error); }; tx.onabort = function(){ rej(tx.error || new Error('aborted')); }; }); }); }
 function photoLoadAll(){
   return pdb().then(function(db){ return new Promise(function(res){ var map = {}, tx = db.transaction('p', 'readonly'), cur = tx.objectStore('p').openCursor();
     cur.onsuccess = function(){ var c = cur.result; if(c){ map[c.key] = c.value; c.continue(); } else res(map); }; cur.onerror = function(){ res(map); }; }); })
@@ -1878,9 +1981,9 @@ function yFind(){
     fid: T.en['yy_' + p.fid], kcc: T.en['yy_' + p.kcc], bank: T.en['yy_' + p.bank], need: p.need.map(function(k){ return T.en['yd_' + k]; })});
   S.yBusy = true; S.yErr = null; S.yEdit = false; render();
   fetch('/api/schemes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({profile: prof, lang: S.lang})})
-    .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error || 'HTTP ' + r.status); return j; }); })
+    .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok){ var er = new Error(j.code || j.error || 'http'); er.code = j.code || (r.status === 429 ? 'rate_limited' : ''); er.status = r.status; throw er; } return j; }); })
     .then(function(j){ j.lang = S.lang; S.yres = j; lsSet('yres', j); S.yOpen = 0; saveReport('yojana'); })
-    .catch(function(e){ S.yErr = e.message || t('err'); })
+    .catch(function(e){ S.yErr = e.code === 'ai_failed' || e.code === 'no_gemini' ? t('msg_ai_fail') : netMsg(e); })
     .then(function(){ S.yBusy = false; if(route().v === 'yojana') render(); });
 }
 var YMATCH = {eligible: ['g', 'ym_eligible'], likely: ['s', 'ym_likely'], check: ['', 'ym_check']};
@@ -1899,10 +2002,10 @@ function yResults(r){
         (s.documents.length ? '<h4>' + I('file') + esc(t('y_docs')) + '</h4><ul class="ydocs">' + s.documents.map(function(d, j){ var k = 'yd|' + (s.name_en || s.name) + '|' + j; return '<li><label><input type="checkbox" data-act="ydoc" data-v="' + esc(k) + '"' + ((S.ydocs || {})[k] ? ' checked' : '') + '><span>' + esc(d) + '</span></label></li>'; }).join('') + '</ul>' : '') +
         (s.steps.length ? '<h4>' + I('list') + esc(t('y_steps')) + '</h4><ol class="ysteps">' + s.steps.map(function(d){ return '<li>' + esc(d) + '</li>'; }).join('') + '</ol>' : '') +
         (s.apply_where ? '<p><b>' + esc(t('y_where')) + ':</b> ' + esc(s.apply_where) + '</p>' : '') + (s.helpline ? '<p><b>' + esc(t('y_help')) + ':</b> ' + esc(s.helpline) + '</p>' : '') + (s.notes ? '<p class="sm mu">' + esc(s.notes) + '</p>' : '') +
-        '<div class="row wrap" style="margin-top:10px">' + (s.apply_link ? '<a class="btn bp bsm" href="' + esc(s.apply_link) + '" target="_blank" rel="noopener">' + esc(t('y_apply')) + I('ext') + '</a>' : '') + '<a class="btn bs bsm" href="https://www.myscheme.gov.in/search?keyword=' + encodeURIComponent(s.name_en || s.name) + '" target="_blank" rel="noopener">myScheme' + I('ext') + '</a></div></div>' : '') + '</div>'; }).join('') + '</div>';
+        '<div class="row wrap" style="margin-top:10px">' + (s.apply_link ? '<a class="btn bp bsm" href="' + esc(safeUrl(s.apply_link)) + '" target="_blank" rel="noopener">' + esc(t('y_apply')) + I('ext') + '</a>' : '') + '<a class="btn bs bsm" href="https://www.myscheme.gov.in/search?keyword=' + encodeURIComponent(s.name_en || s.name) + '" target="_blank" rel="noopener">myScheme' + I('ext') + '</a></div></div>' : '') + '</div>'; }).join('') + '</div>';
   if(r.common_documents && r.common_documents.length) h += '<div class="card pad" style="margin-top:12px"><h2 style="font-size:18px">' + I('file') + esc(t('y_common')) + '</h2><ul class="ydocs plain">' + r.common_documents.map(function(d){ return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
   if(r.tips && r.tips.length) h += '<div class="card pad" style="margin-top:12px"><h2 style="font-size:18px">' + I('info') + esc(t('y_tips')) + '</h2><ul class="ydocs plain">' + r.tips.map(function(d){ return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
-  if(r.sources && r.sources.length) h += '<div class="card pad ysrc" style="margin-top:12px"><h2 style="font-size:16px">' + esc(t('y_sources')) + '</h2>' + r.sources.map(function(s){ return '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + I('ext') + esc(s.title || s.url) + '</a>'; }).join('') + '</div>';
+  if(r.sources && r.sources.length) h += '<div class="card pad ysrc" style="margin-top:12px"><h2 style="font-size:16px">' + esc(t('y_sources')) + '</h2>' + r.sources.map(function(s){ return '<a href="' + esc(safeUrl(s.url)) + '" target="_blank" rel="noopener">' + I('ext') + esc(s.title || s.url) + '</a>'; }).join('') + '</div>';
   h += '<p class="xs mu2" style="margin-top:12px">' + esc(t('y_disclaimer')) + '</p>';
   return h;
 }
@@ -1980,8 +2083,12 @@ document.addEventListener('error', function(e){ var el = e.target; if(el && el.t
     if(ctrl){ opts.signal = ctrl.signal; if(outer){ if(outer.aborted) ctrl.abort(); else outer.addEventListener('abort', function(){ ctrl.abort(); }); } timer = setTimeout(function(){ ctrl.timedOut = true; ctrl.abort(); }, ms); }
     return raw(input, opts).then(function(r){ clearTimeout(timer); return r; }, function(e){ clearTimeout(timer); if(ctrl && ctrl.timedOut && !(outer && outer.aborted)){ var te = new Error(t('v7_slow')); te.name = 'TimeoutError'; throw te; } throw e; });
   }
+  /* anonymous random id for this phone (no personal data) — lets the server limit per phone instead of per shared mobile IP */
+  var CID = lsGet('cid', ''); if(!CID){ CID = (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)).slice(0, 24); lsSet('cid', CID); }
+  function withCid(init){ var o = {}; for(var k in (init || {})) o[k] = init[k]; var h = {}; var src = o.headers; if(src){ if(typeof src.forEach === 'function') src.forEach(function(v, k2){ h[k2] = v; }); else for(var k3 in src) h[k3] = src[k3]; } h['X-Ankurit-Client'] = CID; o.headers = h; return o; }
   var f = function(input, init){
-    var url = typeof input === 'string' ? input : (input && input.url) || '', m = url.match(/\/api\/([a-z-]+)/), method = String((init && init.method) || 'GET').toUpperCase();
+    var url = typeof input === 'string' ? input : (input && input.url) || '', m = url.match(/^(?:https?:\/\/[^/]*)?\/api\/([a-z-]+)/), method = String((init && init.method) || 'GET').toUpperCase();
+    if(m && typeof input === 'string' && (url.charAt(0) === '/' || url.indexOf(location.origin) === 0)) init = withCid(init);
     if(!m || method !== 'GET' || m[1] === 'ai') return raw(input, init);
     var ms = LIMIT[m[1]] || 25000;
     return one(input, init, ms).then(function(r){
@@ -2010,7 +2117,7 @@ function offBanner(){
   document.body.classList.add('isoff');
 }
 window.addEventListener('offline', function(){ S.offHide = false; offBanner(); });
-window.addEventListener('online', function(){ S.staleSeen = false; S.offHide = false; offBanner(); toast(t('v7_online')); var v = route().v; if(v === 'home' || v === 'weather' || v === 'rakshak') loadWx(true); if(v === 'market'){ var k = mkKey(); if(S.mkData[k] && S.mkData[k].err) delete S.mkData[k]; } if(v === 'news' && S.news && S.news.err) S.news = null; softRender(); });
+window.addEventListener('online', function(){ S.staleSeen = false; S.offHide = false; offBanner(); toast(t('v7_online')); if(S.sample && S.sample.status){ setTimeout(function(){ S.sample.status().then(function(x){ if(x && x.ai === false){ S.sample = null; } S.webSearch = !!(x && x.webSearch); refreshAI(); softRender(); }); }, 300); } var v = route().v; if(v === 'home' || v === 'weather' || v === 'rakshak') loadWx(true); if(v === 'market'){ var k = mkKey(); if(S.mkData[k] && S.mkData[k].err) delete S.mkData[k]; } if(v === 'news' && S.news && S.news.err) S.news = null; softRender(); });
 
 /* errors never leave the user stuck: log, and if it followed a tap tell them gently */
 document.addEventListener('click', function(){ lastClickAt = Date.now(); }, true);
@@ -2134,7 +2241,7 @@ function planRun(cid){
     var keep = ((cc.plan && cc.plan.items) || []).filter(function(it){ return it.src === 'me' || it.done || it.note; });
     cc.plan = {at: Date.now(), lang: S.lang, mode: (cc.plan && cc.plan.mode) || 'mixed', items: keep.concat(items)};
     writeCycle(cc); S.planBusy[cid] = false; S.planF = 'all'; softRender(); toast(t('pl_ready', {n: num(items.length, 0)}));
-  }).catch(function(e){ S.planBusy[cid] = false; S.planErr[cid] = e && e.code === 'empty' ? e.message : aiMsg(e); softRender(); });
+  }).catch(function(e){ S.planBusy[cid] = false; S.planErr[cid] = e && e.code === 'empty' ? t('pl_err_empty') : aiMsg(e); softRender(); });
 }
 function planFind(c, id){ var its = (c.plan && c.plan.items) || []; for(var i = 0; i < its.length; i++) if(its[i].id === id) return its[i]; return null; }
 function planToggle(cid, id){
@@ -2251,7 +2358,7 @@ function planAddQuick(cid, it){
    ===================================================================== */
 S.lib = lsGet('lib', {crops: {}, pests: {}, diseases: {}}); if(!S.lib || typeof S.lib !== 'object') S.lib = {crops: {}, pests: {}, diseases: {}};
 S.pdInfo = lsGet('pdinfo', {}); if(!S.pdInfo || typeof S.pdInfo !== 'object' || Array.isArray(S.pdInfo)) S.pdInfo = {};
-function loadLib(){ fetch('/api/cropimgs?lib=1').then(function(r){ return r.ok ? r.json() : null; }).then(function(j){ if(!j || typeof j !== 'object') return; var nl = {crops: j.crops || {}, pests: j.pests || {}, diseases: j.diseases || {}}; var ch = JSON.stringify(nl) !== JSON.stringify(S.lib); S.lib = nl; lsSet('lib', nl); if(ch) softRender(); }).catch(function(){}); }
+function loadLib(){ fetch('/api/cropimgs?lib=1', {cache: 'no-cache'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){ if(!j || typeof j !== 'object') return; var nl = {crops: j.crops || {}, pests: j.pests || {}, diseases: j.diseases || {}}; var ch = JSON.stringify(nl) !== JSON.stringify(S.lib); S.lib = nl; lsSet('lib', nl); if(ch) softRender(); }).catch(function(){}); }
 function pdName(kind, id){ var m = kind === 'pest' ? PESTS[id] : DISEASES[id]; return m ? L(m) : id; }
 function pdPhotos(cropId, kind, id){ var lib = (S.lib && S.lib[kind === 'pest' ? 'pests' : 'diseases']) || {}; return (lib[cropId + '-' + id] || []).concat(lib[id] || []); }
 function pdCard(c, kind, id){
@@ -2384,6 +2491,7 @@ function prCropCard(c){
   var top = r && r.data && r.data.risks && r.data.risks[0];
   var h = '<div class="card prcrop"><div class="cth">' + cycDot(c, true) + '<span class="ctt"><b>' + esc(L(cr.n)) + (c.plot ? ' · ' + esc(c.plot) : '') + '</b><small>' + esc(st) + '</small></span>' + (top ? prGauge(top.level) : '') +
     '<button class="xbtn" data-act="prrun" data-v="' + c.id + '" aria-label="' + esc(t('news_refresh')) + '" title="' + esc(t('news_refresh')) + '">' + I('refresh') + '</button></div><div class="prcb">';
+  if(!r && !S.sample && S.sampleReady) return h + '<p class="sm mu" style="margin:4px 0 0">' + esc(t('pr_noai')) + '</p></div></div>';
   if(!r || r.busy) return h + loadBox(t('pr_thinking'), 3) + '</div></div>';
   if(r.err) return h + '<div class="note r">' + I('alert') + esc(r.err) + '</div><button class="btn bs bsm" style="margin-top:8px" data-act="prrun" data-v="' + c.id + '">' + I('refresh') + esc(t('v7_retry')) + '</button></div></div>';
   var d = r.data;
@@ -2435,9 +2543,9 @@ function yUpdates(){
   if(!u || !u.updates.length){ return h + '<p class="sm mu" style="margin:6px 0 0">' + esc(u && u.note === 'no_gemini' ? t('ai_off') : (u && u.note === 'search_off' ? t('yu_nosearch') : t('yu_none'))) + '</p></div>'; }
   var list = S.yupdAll ? u.updates : u.updates.slice(0, 3);
   h += '<p class="xs mu2" style="margin:2px 0 10px">' + esc(t('yu_src', {s: u.state || S.state, t: ago(u.at || Date.now())})) + '</p><div class="yulist">' + list.map(function(x){ return '<div class="yuit"><div class="row wrap" style="gap:6px;margin-bottom:4px"><span class="chip ' + (YUKIND[x.kind] || 'g') + '">' + esc(t('yk_' + x.kind)) + '</span><span class="chip">' + esc(t('yu_lv_' + x.level)) + '</span>' + (x.date ? '<span class="xs mu2">' + esc(x.date) + '</span>' : '') + '</div><b>' + esc(x.title) + '</b>' + (x.name_en && x.name_en !== x.title ? '<small class="mu"> (' + esc(x.name_en) + ')</small>' : '') + (x.what ? '<p>' + esc(x.what) + '</p>' : '') +
-    (x.benefit ? '<p class="yub">' + I('rupee') + esc(x.benefit) + '</p>' : '') + (x.deadline ? '<p class="yud">' + I('clock') + esc(t('y_deadline')) + ': ' + esc(x.deadline) + '</p>' : '') + (x.link ? '<a class="btn bs bsm" href="' + esc(x.link) + '" target="_blank" rel="noopener">' + esc(t('yu_open')) + I('ext') + '</a>' : '') + '</div>'; }).join('') + '</div>';
+    (x.benefit ? '<p class="yub">' + I('rupee') + esc(x.benefit) + '</p>' : '') + (x.deadline ? '<p class="yud">' + I('clock') + esc(t('y_deadline')) + ': ' + esc(x.deadline) + '</p>' : '') + (x.link ? '<a class="btn bs bsm" href="' + esc(safeUrl(x.link)) + '" target="_blank" rel="noopener">' + esc(t('yu_open')) + I('ext') + '</a>' : '') + '</div>'; }).join('') + '</div>';
   if(u.updates.length > 3) h += '<button class="btn bs bsm" style="margin-top:10px" data-act="yupdall">' + esc(S.yupdAll ? t('yu_less') : t('yu_more', {n: num(u.updates.length - 3, 0)})) + '</button>';
-  if(u.sources && u.sources.length) h += '<details class="ysrc" style="margin-top:10px"><summary class="xs">' + esc(t('y_sources')) + ' (' + u.sources.length + ')</summary>' + u.sources.slice(0, 10).map(function(s){ return '<a class="xs" href="' + esc(s.url || s.uri || '') + '" target="_blank" rel="noopener">' + esc(s.title || s.url || '') + '</a>'; }).join('') + '</details>';
+  if(u.sources && u.sources.length) h += '<details class="ysrc" style="margin-top:10px"><summary class="xs">' + esc(t('y_sources')) + ' (' + u.sources.length + ')</summary>' + u.sources.slice(0, 10).map(function(s){ return '<a class="xs" href="' + esc(safeUrl(s.url || s.uri || '')) + '" target="_blank" rel="noopener">' + esc(s.title || s.url || '') + '</a>'; }).join('') + '</details>';
   return h + '</div>';
 }
 
@@ -2568,11 +2676,11 @@ function readerHTML(){
   var a = S.nart[id] || {}, ai = S.newsAI[id], spk = S.speakingId === 'nread' + id;
   var body = a.busy ? loadBox(t('nr_loading'), 6) : (a.text && a.text.length > 200 ? paras(a.text).map(function(p){ return '<p>' + esc(p) + '</p>'; }).join('') : (n.summary ? '<p>' + esc(n.summary) + '</p>' : '') + '<div class="note" style="margin-top:12px">' + I('info') + esc(t('nr_short')) + '</div>');
   return '<div class="nrbar"><button type="button" class="xbtn" data-act="nrclose" aria-label="' + esc(t('back')) + '">' + I('arrowl') + '</button><b>' + esc(n.source) + '</b><button type="button" class="xbtn" data-act="newsshare" data-v="' + esc(id) + '" aria-label="' + esc(t('share')) + '">' + I('share') + '</button></div>' +
-    '<article class="nrart">' + (n.image ? '<div class="nrimg">' + imgTag(sized(n.image, 1280)) + '</div>' : '') +
+    '<article class="nrart">' + (n.image ? '<div class="nrimg" data-nid="' + esc(id) + '"><img src="' + esc(safeUrl(sized(n.image, 1280))) + '" alt="" decoding="async" referrerpolicy="no-referrer" onerror="newsImgFail(this)"></div>' : '') +
     '<div class="nrin"><span class="rcat" style="background:' + (NEWSCOL[n.cat] || NEWSCOL.other) + '">' + esc(t('nc_' + n.cat)) + '</span><h1>' + esc(n.title) + '</h1><p class="nrmeta">' + esc(n.source) + ' · ' + esc(ago(n.date)) + '</p>' +
     '<div class="nracts">' + (S.sample ? '<button class="btn bp bsm" data-act="nrai" data-v="' + esc(id) + '">' + I('spark') + esc(t('news_ai_btn2')) + '</button>' : '') + (S.tts ? '<button class="btn bs bsm" data-act="speak" data-v="nread' + esc(id) + '">' + I(spk ? 'stop' : 'vol') + esc(spk ? t('stop') : t('listen')) + '</button>' : '') + '</div>' +
     '<div id="nrai">' + nrAI(id) + '</div><div class="nrbody">' + body + '</div>' +
-    '<a class="btn bs" style="margin-top:18px;width:100%" href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(t('nr_orig', {s: n.source})) + I('ext') + '</a><div class="nrend">' + I('check') + esc(t('nr_end')) + '</div></div></article>';
+    '<a class="btn bs" style="margin-top:18px;width:100%" href="' + esc(safeUrl(n.url)) + '" target="_blank" rel="noopener">' + esc(t('nr_orig', {s: n.source})) + I('ext') + '</a><div class="nrend">' + I('check') + esc(t('nr_end')) + '</div></div></article>';
 }
 function nrAI(id){ var ai = S.newsAI[id]; if(!ai) return ''; return '<div class="nraibox"><b>' + I('spark') + esc(t('news_ai_s')) + '</b><div class="md">' + (ai.text ? md(ai.text) : '') + (ai.busy ? '<div class="load" style="padding:4px 0"><span class="spin"></span>' + (ai.text ? '' : esc(t('thinking'))) + '</div>' : '') + (ai.err ? '<div class="note r">' + I('alert') + esc(ai.err) + '</div>' : '') + '</div></div>'; }
 function patchReader(){ var w = $('#nreader'); if(!w || !S.nread) return; var st = w.scrollTop; w.innerHTML = readerHTML(); w.scrollTop = st; }
@@ -2612,6 +2720,7 @@ document.addEventListener('click', function(e){
     case 'plnote': noteSheet(v, k); break;
     case 'plnotesave': noteSave(v, k); break;
     case 'plf': S.planF = v; softRender(); break;
+    case 'listmore': S.listMore[v + k] = (S.listMore[v + k] || 60) + 60; softRender(); break;
     case 'pltoday': planGoToday(); break;
     case 'pldonetoggle': S.planDone = !S.planDone; break;
     case 'plmode': var pc = clone(cyc(v)); if(pc){ pc.plan = pc.plan || {at: 0, lang: S.lang, items: []}; pc.plan.mode = k; writeCycle(pc); softRender(); } break;
@@ -2649,6 +2758,14 @@ document.addEventListener('input', function(e){
 });
 document.addEventListener('keydown', function(e){ if((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('pltx') && e.target.getAttribute('data-act')){ e.preventDefault(); e.target.click(); return; } if(e.key === 'Escape'){ if($('#pickwrap')){ closePick(); e.stopPropagation(); } else if(S.nread) closeReader(false); } }, true);
 
+/* Several copies open (installed app + browser tab): when another copy saves, refresh ours so a stale copy never overwrites newer data. */
+window.addEventListener('storage', function(e){
+  if(!e.key || e.key.indexOf(LSK) !== 0) return; var k = e.key.slice(LSK.length);
+  var map = {cycles: 'cycles', reports: 'reports', soils: 'soils', lang: 'lang', district: 'district', state: 'state', gps: 'gps', yprof: 'yprof'};
+  if(!map[k]) return;
+  try{ var v = e.newValue == null ? null : JSON.parse(e.newValue); if(k === 'cycles' || k === 'reports' || k === 'soils'){ S[k] = Array.isArray(v) ? v : []; } else if(v != null) S[map[k]] = v; }catch(x){ return; }
+  if(k === 'lang'){ document.documentElement.lang = S.lang; render(); } else softRender();
+});
 /* ---------- boot ---------- */
 S.calc = {};
 render();

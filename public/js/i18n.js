@@ -740,3 +740,68 @@ mr: {
  hi: {pl_prog: '{n} में से {d} काम पूरे', pl_gotoday: 'आज पर जाएँ', pl_prep: 'बुवाई से पहले', pl_prep_d: 'खेत की तैयारी', pl_now: 'अभी', pl_stage_none: 'इस अवस्था में कोई काम नहीं', pl_change_date: 'तारीख बदलें', pl_pastlbl: 'समय-सारणी से पहले', pl_isdone: 'पूरा', pl_markdone: 'पूरा करें', pl_moved: '{d} पर किया'},
  mr: {pl_prog: '{n} पैकी {d} कामे पूर्ण', pl_gotoday: 'आजच्या कामावर जा', pl_prep: 'पेरणीपूर्वी', pl_prep_d: 'जमीन तयारी', pl_now: 'सध्या', pl_stage_none: 'या अवस्थेत काम नाही', pl_change_date: 'तारीख बदला', pl_pastlbl: 'वेळापत्रकापूर्वीचे', pl_isdone: 'पूर्ण', pl_markdone: 'पूर्ण करा', pl_moved: '{d} ला हलवले'}};
  ['en','hi','mr'].forEach(function(l){ for(var k in A[l]) T[l][k] = A[l][k]; }); })();
+
+/* v8 — production messages: calm, simple, never technical */
+(function(){
+var A = {
+en: {
+ msg_offline: 'No internet right now. Please connect and try again — your saved information is safe.',
+ msg_ai_fail: 'Ankur AI could not answer this time. Please try again in a moment.',
+ msg_service: '{s} is not available right now. Please try again after some time.',
+ ai_off: 'Ankur AI is resting right now. Please try again after some time. Meanwhile the crop guide, weather, diary and organic recipes keep working.',
+ err_rate: 'You asked many times in a short while. Please wait a minute and try again.',
+ err_busy: 'Ankur AI is busy with many farmers right now. Please try again in a minute.',
+ err: 'Something went wrong. Please try again.',
+ wx_err: 'Weather is not available right now. Please try again after some time.',
+ news_err: 'News could not be loaded right now. Please try again after some time.',
+ mk_nokey: 'Market prices are not available right now. Please try again later.',
+ mk_badkey: 'Market prices are not available right now. Please try again later.',
+ y_nolive_key: 'Official websites could not be checked live today, so please confirm this list on the official website before applying.',
+ yu_nosearch: 'New scheme updates cannot be checked right now. Please try again later.',
+ gps_https: 'Phone location is not available on this link. Please search your village below.'},
+hi: {
+ msg_offline: 'अभी इंटरनेट नहीं है। इंटरनेट चालू करके फिर कोशिश करें — आपकी सहेजी जानकारी सुरक्षित है।',
+ msg_ai_fail: 'अंकुर AI इस बार जवाब नहीं दे पाया। थोड़ी देर में फिर कोशिश करें।',
+ msg_service: '{s} अभी उपलब्ध नहीं है। थोड़ी देर बाद फिर कोशिश करें।',
+ ai_off: 'अंकुर AI अभी आराम कर रहा है। थोड़ी देर बाद फिर कोशिश करें। तब तक फसल जानकारी, मौसम, डायरी और जैविक नुस्खे चलते रहेंगे।',
+ err_rate: 'आपने कम समय में बहुत बार पूछा। एक मिनट रुककर फिर कोशिश करें।',
+ err_busy: 'अंकुर AI अभी बहुत किसानों की मदद कर रहा है। एक मिनट बाद फिर कोशिश करें।',
+ err: 'कुछ गड़बड़ हो गई। कृपया फिर कोशिश करें।',
+ wx_err: 'मौसम की जानकारी अभी उपलब्ध नहीं है। थोड़ी देर बाद फिर कोशिश करें।',
+ news_err: 'खबरें अभी लोड नहीं हो सकीं। थोड़ी देर बाद फिर कोशिश करें।',
+ mk_nokey: 'मंडी भाव अभी उपलब्ध नहीं हैं। बाद में फिर कोशिश करें।',
+ mk_badkey: 'मंडी भाव अभी उपलब्ध नहीं हैं। बाद में फिर कोशिश करें।',
+ y_nolive_key: 'आज आधिकारिक वेबसाइटें लाइव जाँची नहीं जा सकीं, इसलिए आवेदन से पहले यह सूची आधिकारिक वेबसाइट पर ज़रूर जाँचें।',
+ yu_nosearch: 'नई योजना अपडेट अभी जाँचे नहीं जा सकते। बाद में फिर कोशिश करें।',
+ gps_https: 'इस लिंक पर फोन का स्थान उपलब्ध नहीं है। नीचे अपना गाँव खोजें।'},
+mr: {
+ msg_offline: 'सध्या इंटरनेट नाही. इंटरनेट चालू करून पुन्हा प्रयत्न करा — तुमची जतन केलेली माहिती सुरक्षित आहे.',
+ msg_ai_fail: 'अंकुर AI ला या वेळी उत्तर देता आले नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.',
+ msg_service: '{s} सध्या उपलब्ध नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.',
+ ai_off: 'अंकुर AI सध्या विश्रांती घेत आहे. थोड्या वेळाने पुन्हा प्रयत्न करा. तोपर्यंत पीक माहिती, हवामान, डायरी आणि जैविक निविष्ठा चालू राहतील.',
+ err_rate: 'तुम्ही थोड्या वेळात खूप वेळा विचारले. एक मिनिट थांबून पुन्हा प्रयत्न करा.',
+ err_busy: 'अंकुर AI सध्या अनेक शेतकऱ्यांना मदत करत आहे. एका मिनिटाने पुन्हा प्रयत्न करा.',
+ err: 'काहीतरी चुकले. कृपया पुन्हा प्रयत्न करा.',
+ wx_err: 'हवामानाची माहिती सध्या उपलब्ध नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.',
+ news_err: 'बातम्या सध्या लोड होऊ शकल्या नाहीत. थोड्या वेळाने पुन्हा प्रयत्न करा.',
+ mk_nokey: 'बाजारभाव सध्या उपलब्ध नाहीत. नंतर पुन्हा प्रयत्न करा.',
+ mk_badkey: 'बाजारभाव सध्या उपलब्ध नाहीत. नंतर पुन्हा प्रयत्न करा.',
+ y_nolive_key: 'आज अधिकृत वेबसाइट लाइव्ह तपासता आल्या नाहीत, म्हणून अर्ज करण्यापूर्वी ही यादी अधिकृत वेबसाइटवर नक्की तपासा.',
+ yu_nosearch: 'नवीन योजना अपडेट सध्या तपासता येत नाहीत. नंतर पुन्हा प्रयत्न करा.',
+ gps_https: 'या लिंकवर फोनचे ठिकाण उपलब्ध नाही. खाली तुमचे गाव शोधा.'}
+};
+['en','hi','mr'].forEach(function(l){ for(var k in A[l]) T[l][k] = A[l][k]; });
+})();
+(function(){ T.en.y_privacy = 'Your details are used only to find schemes for you, and they stay saved on this phone.'; })();
+(function(){ var A = {
+ en: {msg_storage: 'Phone storage is full, so this could not be saved. Please delete some old reports (⋮ → My reports) or free space on the phone, then try again.'},
+ hi: {msg_storage: 'फोन की स्टोरेज भर गई है, इसलिए यह सहेजा नहीं जा सका। कुछ पुरानी रिपोर्ट हटाएँ (⋮ → मेरी रिपोर्ट) या फोन में जगह खाली करें, फिर कोशिश करें।'},
+ mr: {msg_storage: 'फोनची साठवण भरली आहे, त्यामुळे हे जतन झाले नाही. काही जुने अहवाल हटवा (⋮ → माझे अहवाल) किंवा फोनमध्ये जागा मोकळी करा, मग पुन्हा प्रयत्न करा.'}};
+ ['en','hi','mr'].forEach(function(l){ for(var k in A[l]) T[l][k] = A[l][k]; }); })();
+(function(){ var A = {
+ en: {pr_noai: 'Detailed pest and disease advice for this crop will appear when Ankur AI is available. The weather alerts and safe spraying hours above are already up to date.'},
+ hi: {pr_noai: 'अंकुर AI उपलब्ध होने पर इस फसल की कीट-रोग सलाह यहाँ दिखेगी। ऊपर की मौसम चेतावनी और छिड़काव का सुरक्षित समय अभी भी ताज़ा है।'},
+ mr: {pr_noai: 'अंकुर AI उपलब्ध झाल्यावर या पिकाचा कीड-रोग सल्ला इथे दिसेल. वरील हवामान इशारे आणि फवारणीची सुरक्षित वेळ आताही अद्ययावत आहे.'}};
+ ['en','hi','mr'].forEach(function(l){ for(var k in A[l]) T[l][k] = A[l][k]; }); })();
+(function(){ var A = {en: {show_more: 'Show more ({n} older)'}, hi: {show_more: 'और देखें ({n} पुराने)'}, mr: {show_more: 'आणखी पहा ({n} जुन्या)'}};
+ ['en','hi','mr'].forEach(function(l){ for(var k in A[l]) T[l][k] = A[l][k]; }); })();

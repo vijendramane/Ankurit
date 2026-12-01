@@ -3,10 +3,14 @@
 (function(){
   'use strict';
   var statusP = null;
+  /* AI availability from our server. A failed check (no internet) is never remembered,
+     so AI comes back by itself as soon as the phone is online again. */
   function getStatus(){
-    if(!statusP) statusP = fetch('/api/status').then(function(r){ return r.json(); }).catch(function(){ return {ai:false, vision:false}; });
+    if(!statusP) statusP = fetch('/api/status', {cache: 'no-store'}).then(function(r){ if(!r.ok) throw new Error('status ' + r.status); return r.json(); })
+      .catch(function(){ var mine = statusP; setTimeout(function(){ if(statusP === mine) statusP = null; }, 8000); return {ai: null, vision: true, offline: true}; });
     return statusP;
   }
+  window.addEventListener('online', function(){ statusP = null; });
   function err(code, message, text){ return {code: code, message: message || code, text: text}; }
 
   /* Downscale photos before upload: faster on mobile data, fewer tokens. */
@@ -27,15 +31,16 @@
   async function call(input, opts, json){
     opts = opts || {};
     var st = await getStatus();
-    if(!st.ai) throw err('not_granted', 'AI is not configured on the server');
+    if(st.offline){ statusP = null; st = await getStatus(); if(st.offline) throw err('offline'); }   /* a real question always re-checks */
+    if(!st.ai) throw err('not_granted');
     var messages = typeof input === 'string' ? [{role: 'user', content: input}] : input;
     var images = [];
     for(var f of listImages(opts.images)){ var s = await shrink(f); images.push({mime: s.type || 'image/jpeg', data: await toB64(s)}); }
     var res;
     try{
       res = await fetch('/api/ai', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({messages: messages, images: images, json: !!json, system: opts.system || undefined, task: opts.task || undefined}), signal: opts.signal});
-    }catch(e){ if(e && e.name === 'AbortError') throw err('cancelled'); throw err('upstream_error', String(e)); }
-    if(!res.ok){ var j = {}; try{ j = await res.json(); }catch(e){} throw err(j.code || (res.status === 429 ? 'rate_limited' : 'upstream_error'), j.message); }
+    }catch(e){ if(e && e.name === 'AbortError') throw err('cancelled'); throw err(navigator.onLine === false || /fetch|network|load failed/i.test(String(e)) ? 'offline' : 'upstream_error'); }
+    if(!res.ok){ var j = {}; try{ j = await res.json(); }catch(e){} throw err(j.code || (res.status === 429 ? 'rate_limited' : (res.status === 413 ? 'too_large' : 'upstream_error'))); }
     var reader = res.body.getReader(), dec = new TextDecoder(), buf = '', text = '';
     try{
       for(;;){
@@ -54,7 +59,7 @@
     }catch(e){
       if(e && e.name === 'AbortError') throw err('cancelled', null, text);
       if(e && e.code) throw e;
-      throw err('upstream_error', String(e), text);
+      throw err(navigator.onLine === false ? 'offline' : 'upstream_error', null, text);
     }
     if(!text.trim()) throw err('empty_completion');
     return {text: text, truncated: false};
@@ -80,7 +85,7 @@
   sample.limits = function(){
     return getStatus().then(function(s){
       var out = {maxPromptBytes: 262144};
-      if(s.ai && s.vision) out.images = {maxCount: 1, maxInputBytes: 20000000, mediaTypes: ['image/jpeg', 'image/png', 'image/webp']};
+      if((s.ai || s.offline) && s.vision) out.images = {maxCount: 1, maxInputBytes: 20000000, mediaTypes: ['image/jpeg', 'image/png', 'image/webp']};
       return out;
     });
   };
@@ -155,7 +160,8 @@
 
   window.ANK = {
     news: function(){ return news; },
-    sample: function(){ return getStatus().then(function(s){ return s.ai ? sample : null; }); },
+    /* offline at start → still return the AI helper; calls then show the "no internet" message and work again once online */
+    sample: function(){ return getStatus().then(function(s){ return s.ai || s.offline ? sample : null; }); },
     tts: function(){ return makeTTS(); },
     dictation: function(){ return makeDictation(); }
   };

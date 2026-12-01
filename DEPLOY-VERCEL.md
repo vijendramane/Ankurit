@@ -59,3 +59,7 @@ after the last push: **Deployments** → latest → ⋯ → **Redeploy** (variab
 | Own crop photos | Put them in `public/img/crops/<crop-id>.jpg`, push again. |
 
 Running on your own computer still works the same: `npm start` → http://localhost:3000
+
+## Optional (v8): private AI health check
+Add an Environment Variable `ADMIN_TOKEN` with any secret word (e.g. a long random password), then open
+`https://<your-site>.vercel.app/api/ai-check?token=<that word>` to see whether your AI keys work. Without the token the page says "not found" to everyone else.
