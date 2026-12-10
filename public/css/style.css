@@ -1081,7 +1081,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 /* offline / saved-data banner */
 #offbar{position:fixed;left:50%;top:calc(64px + env(safe-area-inset-top));transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);padding:6px 6px 6px 14px;border-radius:999px;background:rgba(122,84,8,.9);color:#fff;font-size:13.5px;font-weight:600;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 24px -8px rgba(0,0,0,.35);animation:toastin .3s var(--ease)}
 #offbar .dot{width:8px;height:8px;border-radius:50%;background:#FCD34D;flex:none;animation:pulse2 1.6s ease-in-out infinite}
-#offbar span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#offbar span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
 #offbar button{width:30px;height:30px;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;display:grid;place-items:center;flex:none}
 #offbar button svg{width:15px;height:15px;stroke:currentColor}
 @keyframes pulse2{50%{opacity:.35}}
@@ -1532,3 +1532,178 @@ body.mopen{overflow:hidden}
 .rB .rtap h2{-webkit-line-clamp:4}
 .reel.rB.f3 .rtap h2{-webkit-line-clamp:3}
 .reel.rB.f4 .rtap h2{-webkit-line-clamp:2}
+/* v8.1.3 — result header: on narrow phones the listen / PDF buttons move to their own line instead of squeezing the title */
+.rhead{flex-wrap:wrap}
+.rhead>div{min-width:min(210px,calc(100% - 64px))}
+
+/* ===== v8.2 औषध व खत तपासणी (pesticide & fertiliser check) ===== */
+.ipwrap{grid-template-columns:minmax(0,.9fr) minmax(0,1.25fr)}
+.ipform{position:sticky;top:84px}
+.ipdrop{min-height:190px;padding:18px}
+.ipdrop img{max-height:220px}
+.ipor{display:flex;align-items:center;gap:12px;color:var(--mu2);font-size:13.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.ipor:before,.ipor:after{content:"";flex:1;height:1px;background:var(--line)}
+.iphead h2{overflow-wrap:anywhere}
+.iptech{margin-top:6px;font-weight:600;color:var(--g2);font-size:15.5px;overflow-wrap:anywhere}
+.iptox i{width:11px;height:11px;transform:rotate(45deg);border-radius:2px;display:inline-block;flex:none}
+.iplegal{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;border-radius:var(--r);border:2px solid;font-size:15px}
+.iplegal.r{background:var(--redl);border-color:#EBA58C;color:#7D2A0C}.iplegal.s{background:var(--sunl);border-color:#EDCB80;color:#5F4307}
+.iplegal b{display:block;font-size:18px;margin-bottom:2px}.iplegal p{margin:4px 0}.iplegal ul{margin:6px 0 0;padding-left:18px}.iplegal li{margin:4px 0}
+.ipgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.ipgrid>div{padding:10px 12px;border-radius:12px;background:var(--bg);min-width:0}
+.ipgrid small{display:block;font-size:12.5px;color:var(--mu2);line-height:1.3}.ipgrid b{display:block;font-size:15.5px;overflow-wrap:anywhere}
+.ipgrid b .chip{margin-top:4px;font-size:12px;padding:2px 8px}
+.ipcrop h4,.ipprice h4,.rsec h4{font-size:14px;font-weight:700;color:var(--mu);margin:14px 0 8px;display:flex;align-items:center;gap:6px}
+.rsec h4 svg{width:16px;height:16px;stroke:currentColor}
+.ipbest ul{padding-left:18px}.ipbest li{margin:6px 0}
+.iprow{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:14px;background:#fff;margin-bottom:8px}
+.iprow.best{border:2px solid var(--g3);background:#F4FBF6}
+.iprow.oos{opacity:.62}
+.iprow.mine{background:var(--sunl);border-color:#EDCB80}
+.ipst{min-width:0;display:flex;flex-direction:column;gap:3px}
+.ipst>b{font-size:15.5px}.ipst>small{font-size:13px;color:var(--mu2);line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ipmeta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:2px}.ipmeta .chip{padding:2px 9px;font-size:12.5px}
+.ippr{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none;text-align:right}
+.ippr b{font-size:20px;font-weight:700;color:var(--ink);line-height:1.1}
+.ippr s{font-size:12.5px;color:var(--mu2)}.ipoff{font-size:12.5px;font-weight:700;color:var(--g)}
+.ippr a{display:inline-flex;align-items:center;gap:4px;font-size:13.5px;font-weight:600;text-decoration:none;margin-top:4px;min-height:32px}
+.ippr a svg{width:14px;height:14px;stroke:currentColor}
+.ipgovt{display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:14px;background:var(--gl);border:1px solid var(--gl2);margin-bottom:12px}
+.ipgovt small{display:block;font-size:13px;color:var(--g2);font-weight:600}.ipgovt b{display:block;font-size:22px;color:var(--g2)}.ipgovt p{margin:6px 0 0;font-size:14px;color:var(--g2)}
+.ipshop{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line2)}
+.ipshop h4{margin-top:0}
+.ipshopf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px}
+.ipalts{display:flex;flex-direction:column;gap:8px}
+.ipalt{display:flex;gap:10px;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;background:var(--bg)}
+.ipalt>div{min-width:0}.ipalt small{display:block;color:var(--mu2);font-size:13px}.ipalt p{margin:4px 0 0;font-size:14px;color:var(--mu)}.ipalt .btn{flex:none}
+.ipchk{cursor:pointer;font:inherit;font-size:13.5px}.ipchk:hover{border-color:var(--g3);color:var(--g2)}
+.ipul{margin:0;padding-left:18px}.ipul li{margin:6px 0}
+.ipdet{background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.ipdet summary{list-style:none;display:flex;align-items:center;gap:10px;padding:14px 18px;min-height:52px;cursor:pointer;font-weight:700}
+.ipdet summary::-webkit-details-marker{display:none}
+.ipdet summary svg{width:19px;height:19px;stroke:currentColor}.ipdet summary span{flex:1}
+.ipdet summary .chev{transition:transform .2s;color:var(--mu2)}.ipdet[open] summary .chev{transform:rotate(90deg)}
+.ipdet>div{padding:0 18px 16px}.ipdet ul{margin:0;padding-left:18px}.ipdet li{margin:5px 0}.ipdet p{margin:8px 0 0}
+.ipdet>div>a{display:flex;align-items:center;gap:8px;padding:6px 0;text-decoration:none;font-size:14px;overflow-wrap:anywhere}.ipdet>div>a svg{width:14px;height:14px;stroke:currentColor}
+.iptargets{display:flex;flex-direction:column;gap:8px}.iptargets>div{padding:10px 12px;border-radius:12px;background:var(--bg)}
+.iptargets b{display:block}.iptargets span{display:block;font-size:14px}.iptargets small{color:var(--mu2);font-size:13px}
+.iphist{display:flex;flex-direction:column;gap:6px}
+.iphrow{display:flex;align-items:center;gap:12px;width:100%;padding:10px;border:1px solid var(--line);border-radius:14px;background:#fff;text-align:left;min-height:60px}
+.iphrow:hover{border-color:var(--g3)}
+.iphrow .ico{width:38px;height:38px;border-radius:12px}.iphrow>span:nth-child(2){flex:1;min-width:0}
+.iphrow b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.iphrow small{display:block;font-size:12.5px;color:var(--mu2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.iphrow em{font-style:normal;font-weight:700;color:var(--g2);font-size:14px;white-space:nowrap}.iphrow .chev{color:var(--mu2)}
+.ipsteps{display:flex;flex-direction:column;gap:12px}
+.ipsteps>div{display:flex;align-items:center;gap:12px;color:var(--mu2);font-weight:600}
+.ipsteps>div.on{color:var(--ink)}.ipsteps>div.done{color:var(--g2)}
+.ipsteps>div>svg{width:22px;height:22px;stroke:var(--g);flex:none}
+.ipsteps>div>i{width:22px;height:22px;border-radius:50%;border:2px dashed var(--line2);flex:none}
+@media (max-width:980px){.ipwrap{grid-template-columns:minmax(0,1fr)}.ipform{position:static}}
+.ipwrap>*,.iphist,.iphrow,.ipres,#ipres{min-width:0}
+@media (max-width:560px){
+ .ipshopf{grid-template-columns:1fr 1fr}.ipshopf .btn{grid-column:1/-1}
+ .iprow{padding:10px}.ippr b{font-size:18px}
+ .ipalt{flex-direction:column;align-items:stretch}.ipalt .btn{align-self:flex-start}
+ .ipgrid{grid-template-columns:1fr 1fr}
+}
+#ipres .chip svg,.ipmeta .chip svg,.ipgrid .chip svg{width:14px;height:14px;stroke:currentColor;flex:none}
+.ipmini{display:flex;align-items:center;gap:12px;padding:12px 14px}
+.ipmini img{width:52px;height:52px;border-radius:12px;object-fit:cover;flex:none}
+.ipmini .ico{width:44px;height:44px;border-radius:12px}
+.ipmini>div{flex:1;min-width:0}.ipmini small{display:block;font-size:12.5px;color:var(--mu2)}
+.ipmini b{display:block;font-size:16.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ipmini span{display:block;font-size:13.5px;color:var(--mu)}
+.ipside{position:sticky;top:84px}
+@media (max-width:980px){.ipside{position:static}}
+.iplegal li b{display:inline;font-size:inherit;margin:0}
+.iphrow>svg{width:18px;height:18px;stroke:currentColor;flex:none}
+
+/* ================= v9.1 — premium glass =================
+   Frosted, translucent surfaces over a soft green-gold "aurora" background. Cards are translucent glass without blur
+   (cheap on low-end phones); real blur only on the fixed bars, sheets and popups that content scrolls under.
+   Falls back to solid surfaces when the phone asks for less transparency / more contrast, cannot blur, or the farmer
+   chooses "Simple look" (html.flat). Everything is CSS — nothing to download, so it looks the same offline. */
+:root{
+ --gl-bg:linear-gradient(120deg,rgba(255,255,255,.45) 0%,rgba(255,255,255,0) 36%),linear-gradient(155deg,rgba(255,255,255,.78) 0%,rgba(255,255,255,.50) 100%);
+ --gl-bg2:linear-gradient(155deg,rgba(255,255,255,.92) 0%,rgba(255,255,255,.74) 100%);
+ --gl-edge:rgba(255,255,255,.78);
+ --gl-shadow:inset 1px 1px 0 rgba(255,255,255,.9),inset -1px -1px 0 rgba(255,255,255,.22),0 10px 30px -14px rgba(16,58,36,.26),0 2px 8px -4px rgba(16,58,36,.10);
+ --gl-shadow-sm:inset 0 1px 0 rgba(255,255,255,.85),0 4px 14px -8px rgba(16,58,36,.22);
+ --gl-blur:blur(20px) saturate(175%);
+ --gl-field:rgba(255,255,255,.68);
+ --mu2:#5E6962; /* a touch darker so small grey text stays readable (≥4.5:1) on see-through cards */
+}
+html{background:#EEF4EC}
+body::before{background:
+ radial-gradient(62vmax 46vmax at -10% -12%,rgba(47,143,87,.40),transparent 62%),
+ radial-gradient(52vmax 40vmax at 110% 0%,rgba(233,185,73,.36),transparent 62%),
+ radial-gradient(44vmax 44vmax at 104% 58%,rgba(56,161,145,.22),transparent 62%),
+ radial-gradient(56vmax 46vmax at -8% 84%,rgba(140,190,90,.26),transparent 62%),
+ radial-gradient(60vmax 50vmax at 60% 118%,rgba(29,111,66,.22),transparent 62%),
+ linear-gradient(180deg,#EDF4EB 0%,#F6F4E9 100%)}
+
+/* glass surfaces */
+.card,.tile,.kpi,.ccard,.cmini,.fcard,.cyc,.wxbig,.ncard,.nmini,.orgc,.pdc,.fact,.yuit,.ipdet,.iprow,.bx,.rsec,.instcard,.curloc{
+ background:var(--gl-bg);border:1px solid var(--gl-edge);box-shadow:var(--gl-shadow)}
+.rsec{box-shadow:var(--gl-shadow-sm)}
+.card .card,.card .rsec,.card .fact,.card .kpi,.rsec .rsec,.card .bx,.wxbig .kpi,.wxbig .card,.ipdet .iprow{background:rgba(255,255,255,.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.75)}
+.tile:hover,.card[data-act]:hover,a.card:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 14px 34px -14px rgba(16,58,36,.32),0 2px 8px -4px rgba(16,58,36,.12)}
+.mrow{background:rgba(255,255,255,.45);border-radius:14px}
+.mrow:active{background:rgba(255,255,255,.75)}
+
+/* fields, chips, segmented controls */
+.inp,select.inp,textarea.inp{background:var(--gl-field);border-color:rgba(255,255,255,.88);box-shadow:inset 0 1px 2px rgba(16,58,36,.07),0 1px 0 rgba(255,255,255,.7)}
+.inp:focus,select.inp:focus,textarea.inp:focus{background:rgba(255,255,255,.9)}
+.chips button,.mkcrops button,.seg button{background:rgba(255,255,255,.58);border-color:rgba(255,255,255,.82);box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 2px 6px -4px rgba(16,58,36,.25)}
+.seg,.lang,.kebab,.composer{background:var(--gl-bg2);border-color:var(--gl-edge);box-shadow:var(--gl-shadow-sm)}
+.drop{background:var(--gl-bg2);border-color:rgba(29,111,66,.26);box-shadow:var(--gl-shadow-sm)}
+.bs{background:var(--gl-bg2);border-color:rgba(255,255,255,.85);box-shadow:inset 0 1px 0 #fff,0 3px 10px -6px rgba(16,58,36,.3)}
+.bp{background:linear-gradient(180deg,#2B8A52 0%,#1D6F42 55%,#185E38 100%);box-shadow:0 8px 20px -8px rgba(29,111,66,.65),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(0,0,0,.08)}
+
+/* fixed bars and overlays: real frosted glass */
+.top{background:linear-gradient(180deg,rgba(240,246,238,.78),rgba(240,246,238,.56));-webkit-backdrop-filter:var(--gl-blur);backdrop-filter:var(--gl-blur);border-bottom:1px solid rgba(255,255,255,.55)}
+.side{background:linear-gradient(180deg,rgba(255,255,255,.66),rgba(255,255,255,.5));-webkit-backdrop-filter:var(--gl-blur);backdrop-filter:var(--gl-blur)}
+@media (max-width:900px){
+ .bnav{background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.78));-webkit-backdrop-filter:blur(24px) saturate(190%);backdrop-filter:blur(24px) saturate(190%);border-top:1px solid rgba(255,255,255,.85);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 -10px 30px -16px rgba(16,58,36,.28)}
+}
+.modal .box{background:linear-gradient(160deg,rgba(255,255,255,.9),rgba(255,255,255,.8));-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);border:1px solid rgba(255,255,255,.85)}
+.nsheet,.savepop{background:linear-gradient(160deg,rgba(255,255,255,.9),rgba(255,255,255,.8));-webkit-backdrop-filter:blur(24px) saturate(170%);backdrop-filter:blur(24px) saturate(170%)}
+.hero{box-shadow:0 22px 44px -20px rgba(20,83,47,.65),inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px rgba(255,255,255,.06)}
+
+/* glass cannot blur here: keep the bars readable */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ .top{background:rgba(240,246,238,.97)} .bnav,.side,.modal .box,.nsheet,.savepop{background:rgba(255,255,255,.97)}
+}
+/* the phone asks for less transparency or more contrast, or the farmer chose "Simple look" */
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more){
+ :root{--gl-bg:#fff;--gl-bg2:#fff;--gl-field:#fff;--gl-edge:var(--line);--gl-shadow:var(--sh);--gl-shadow-sm:var(--sh);--mu2:#5E6962}
+ body::before{background:var(--bg)}
+ .top,.bnav,.side,.modal .box,.nsheet,.savepop{background:#fff;-webkit-backdrop-filter:none;backdrop-filter:none}
+ .top{background:var(--bg)}
+}
+html.flat{--gl-bg:#fff;--gl-bg2:#fff;--gl-field:#fff;--gl-edge:var(--line);--gl-shadow:var(--sh);--gl-shadow-sm:var(--sh)}
+html.flat body::before{background:var(--bg)}
+html.flat .top,html.flat .bnav,html.flat .side,html.flat .modal .box,html.flat .nsheet,html.flat .savepop,html.flat .toast,html.flat #offbar,html.flat .modal{-webkit-backdrop-filter:none;backdrop-filter:none}
+html.flat .top{background:var(--bg)} html.flat .bnav,html.flat .side,html.flat .modal .box,html.flat .nsheet,html.flat .savepop{background:#fff}
+html.flat .hero::before{animation:none}
+
+/* ================= v9.2 — calm, premium motion =================
+   Few, quiet movements: sections open like a bubble from the tap (app.js viewEnter), the language changes under a soft
+   sweeping band (#lsweep), cards press in, the active tab gives a small nod, the home tiles settle in after the opening
+   screen. All of it is off with "reduce motion" and quieter in the simple look. */
+.tile,a.card,.card[data-act],.ccard,.cmini,.fcard,.bp,.bs,.chips button,.seg button{transition:transform .2s var(--ease),box-shadow .3s var(--ease),background-color .2s,color .2s}
+.tile:active,a.card:active,.card[data-act]:active,.ccard:active,.cmini:active,.fcard:active{transform:scale(.97)}
+.bp:active,.bs:active,.chips button:active{transform:scale(.96)}
+@media (hover:hover){.tile:hover,a.card:hover,.ccard:hover{transform:translateY(-2px)}}
+.bnav a.pop svg,.snav a.pop svg{animation:navNod .42s var(--ease)}
+@keyframes navNod{0%{transform:scale(.82)}55%{transform:scale(1.1)}100%{transform:none}}
+#lsweep{position:fixed;top:0;bottom:0;left:0;width:200vw;z-index:9999;pointer-events:none;transform:translateX(-100%);
+ background:linear-gradient(90deg,transparent 73.7%,rgba(201,162,58,.5) 74%,transparent 74.3%),
+ linear-gradient(90deg,rgba(242,247,239,0) 0%,rgba(242,247,239,.97) 24%,rgba(234,244,236,.99) 50%,rgba(242,247,239,.97) 76%,rgba(242,247,239,0) 100%)}
+html.splash-exit .tiles>*{animation:tileSettle .55s var(--ease) both}
+html.splash-exit .tiles>*:nth-child(2){animation-delay:.04s}html.splash-exit .tiles>*:nth-child(3){animation-delay:.08s}
+html.splash-exit .tiles>*:nth-child(4){animation-delay:.12s}html.splash-exit .tiles>*:nth-child(5){animation-delay:.16s}
+html.splash-exit .tiles>*:nth-child(n+6){animation-delay:.2s}
+@keyframes tileSettle{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@media (min-width:601px){@keyframes boxin{from{opacity:0;transform:scale(.9)}to{opacity:1;transform:none}}}
+@media (prefers-reduced-motion:reduce){#lsweep{display:none}.bnav a.pop svg,.snav a.pop svg,html.splash-exit .tiles>*{animation:none}.tile:active,a.card:active,.card[data-act]:active{transform:none}}
+html.flat .bnav a.pop svg,html.flat .snav a.pop svg{animation:none}

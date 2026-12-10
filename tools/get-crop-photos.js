@@ -10,8 +10,8 @@
        node tools/get-crop-photos.js --all --force   every crop, replaces everything
        node tools/get-crop-photos.js --dry        only show what it would pick
 
-   It uses the same photo picker as the app (wide, sharp, real plant-in-field photos
-   from Wikimedia Commons; no food, seeds, market stalls, drawings or tiny files),
+   It uses the same photo picker as the app (the first good Wikimedia Commons photo
+   of the crop plant; no food, drawings, maps or small files),
    saves 1280 px JPEGs to public/img/crops/<crop>.jpg, writes public/img/crops/CREDITS.csv
    (photographer + licence, for attribution) and photo-review.html so you can look
    at all of them at once. Don't like one? Delete that file and run again with the
@@ -20,7 +20,7 @@
 'use strict';
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
-const {CROP_WIKI, rankedPhotos, photoQuery, PUBLIC_DIR} = require(path.join(ROOT, 'server.js')).photoTools;
+const {CROP_WIKI, firstPhoto, PUBLIC_DIR} = require(path.join(ROOT, 'server.js')).photoTools;
 
 const args = process.argv.slice(2);
 const flag = function(f){ return args.indexOf(f) > -1; };
@@ -67,12 +67,11 @@ function htmlEsc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, functi
   try{ fs.readFileSync(creditsFile, 'utf8').split('\n').slice(1).forEach(function(l){ const id = l.split(',')[0]; if(id) credits[id] = l; }); }catch(e){}
   const done = [], failed = [];
   for(const id of ids){
-    const q = photoQuery(id);
-    let list = [];
-    try{ list = await rankedPhotos(id, [{q: q + ' incategory:"Quality images"', n: 12, qi: true}, {q: q, n: 20}, {q: (CROP_WIKI[id] || id) + ' field', n: 15}], true); }catch(e){}
-    const best = list.filter(function(p){ return p.score >= 1 && (/^https:\/\/upload\.wikimedia\.org\//.test(p.url) || !!process.env.COMMONS_BASE_URL); })[0];
+    let best = null;
+    try{ best = await firstPhoto(id, true); }catch(e){}
+    if(best && !(/^https:\/\/upload\.wikimedia\.org\//.test(best.url) || process.env.COMMONS_BASE_URL)) best = null;
     if(!best){ failed.push(id); console.log('  ✗ ' + id.padEnd(14) + 'no good photo found — add your own: public/img/crops/' + id + '.jpg'); continue; }
-    if(DRY){ done.push({id: id, p: best, file: ''}); console.log('  · ' + id.padEnd(14) + best.title + '  (' + best.w + '×' + best.h + ', score ' + best.score + ')'); continue; }
+    if(DRY){ done.push({id: id, p: best, file: ''}); console.log('  · ' + id.padEnd(14) + best.title + '  (' + best.w + '×' + best.h + ')'); continue; }
     const old = existing(id), file = path.join(DIR, id + '.jpg');
     try{
       const size = await download(best.url, file);

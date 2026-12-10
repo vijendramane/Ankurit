@@ -4,3 +4,4 @@ node_modules/
 .crop-photos.json
 photo-review.html
 *.part
+target/

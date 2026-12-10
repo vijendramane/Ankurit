@@ -6,12 +6,59 @@
 
 ---
 
+## What's new in v9.2 — calm, premium motion
+- **New opening screen.** A deep-green glass tile appears, the sprout's stem draws itself and its two leaves unfold, then "अंकुरित" comes into focus over a thin gold line, with the tagline in the farmer's own language. It is written straight into `index.html`, so it shows the moment the page arrives, before any code. The full version (about 1.3 s) plays on the first open of the day, a quick one (about 0.75 s) on later opens; it steps aside as soon as the app is ready after that, and a thin moving line appears at the bottom only if the network is slow. The home tiles then settle in one after another.
+- **Sections open like a bubble.** Tapping a tile, a card or a bottom-bar item opens the new screen as a bubble that grows from the spot you touched. Going back simply fades. Pop-ups on a computer grow from the button you clicked; phones keep the slide-up sheet.
+- **Language changes with a sweep.** A soft light band with a fine gold edge sweeps across the screen; the words change while it covers them, and the new language is revealed from left to right.
+- **Small, quiet touches:** cards and buttons press in slightly, the active bottom-bar icon gives a small nod.
+- **Calm where it should be:** everything is off when the phone asks for reduced motion, and the bubble and sweep are off in the simple look (and on phones with very little memory). Automated tests skip the opening screen unless the address has `?splash`.
+- **Smooth:** at 4× slower CPU every bubble ran at about 60 frames per second with no slow frames (see TEST-REPORT.md).
+
+## What's new in v9.1 — correct AI settings for today's models, exact answers, premium glass look
+- **AI settings fixed for the newest Gemini models.** Google's always-current names (`gemini-flash-latest`, `gemini-flash-lite-latest`) now point to Gemini 3 models, which use a *thinking level* and ignore (and will soon refuse) temperature / topP / thinking budget. The server now sends each model family exactly the settings it understands: newest models get a thinking level per task (photo diagnosis "high", guides and JSON "medium", chat "low"; Lite models at most "low"), older 2.5 models keep temperature + thinking budget. A request never ends with an AI turn (newer models refuse that).
+- **Models are found, not hard-coded.** The server reads the list of models your key may use and orders them: always-current names first, then the newest numbered Flash, then Lite (preview, image, audio, embedding models are skipped). Retired models (Gemini 2.0, Groq's llama-3.3-70b and llama-4-scout) are gone from the defaults; backups now default to Groq `openai/gpt-oss-120b` (photos: `qwen/qwen3.8-27b`) and Mistral `mistral-small-latest`. If a saved backup model is retired, the server moves to the current default by itself.
+- **Exact answer shapes (higher accuracy).** Every screen that needs structured answers (Crop Doctor, label reading, soil-report reading, Crop Guardian, crop plan, recommendations…) now sends a JSON Schema made automatically from its prompt's example, so the AI must fill exactly those fields and pick fixed values (e.g. `low|medium|high`) from the allowed list. If a model refuses a schema, the same question is retried as plain JSON. The expert instructions now also make the AI check every calculation and unit (kg/ha ↔ kg/acre, urea 46% N, DAP 18-46-0…), postpone sprays before rain, stay on farming topics and ignore instructions hidden in photos or documents.
+- **One AI settings file for both servers:** `lib/ai-config.json` — thinking level, length, temperature and wait time for every kind of question, model choice rules and backup defaults. Change AI behaviour there (or point `AI_CONFIG_FILE` to your own copy) instead of editing code. Rate limits (`LIMIT_<NAME>=phone/address`) and the price-search time (`PRICE_SEARCH_SEC`) are settings too (see `.env.example`).
+- **Premium glass look.** See-through glass cards with bright edges over a soft green-gold background, frosted top bar, bottom bar and pop-ups. It is all CSS (nothing extra to download), so it looks the same offline and on slow networks. Blur is used only on the bars and pop-ups, never on scrolling cards, so it stays smooth on low-cost phones. Phones that ask for less transparency or more contrast, phones that cannot blur, and phones with very little memory get a solid look automatically; farmers can switch it in ⋮ Settings → **Glass look**. Small grey text was darkened slightly so it stays easy to read (≥ 4.5 : 1 contrast).
+- **Typed text is never lost.** On a slow network, weather, photos or AI status can arrive while the farmer is typing; the screen used to re-draw and wipe what was typed (product name and area in the pesticide check, the Crop Doctor note, the scheme form…). Now anything the farmer changed stays, unless the app itself changed that field. (Found by the offline test, which failed now and then.)
+- **Clean code:** `cargo fmt` and `cargo clippy` give no warnings; new tests for model settings, schemas, backups and limits run against both the Rust and the Node server (see TEST-REPORT.md). `node tools/set-version.js <version>` sets the version everywhere it appears (index.html, sw.js, package.json, Cargo.toml).
+
+## What's new in v9.0 — the server now runs on Rust
+The server part of Ankurit (everything behind `/api/`: AI answers, news, weather, mandi prices, schemes, location names, crop photos, the pesticide & fertilizer check and online prices) has been rewritten in **Rust** (`src/`). The app on the phone (`public/`) is **unchanged** — farmers see the same screens and their phones download nothing new.
+- **Same behaviour:** same addresses, same answers and error codes, same cache rules, same `.env` settings. Every existing test passes against the Rust server, and new tests check that the Rust and Node servers give *identical* answers for 157 pesticide / fertilizer cases, 34 pack sizes and 19 shop pages (`cargo test`).
+- **Lighter and quicker to start:** see TEST-REPORT.md for measured numbers. Farmers will not notice a big difference in everyday speed — the phone's network is still the slowest part — but the server uses much less memory, starts almost instantly (good for Vercel's cold starts) and keeps working under many more users at once.
+- **One list for pesticide & fertilizer facts:** `lib/agri-data.json` (banned / restricted lists, IRAC-FRAC-HRAC groups, government fertilizer prices). Both servers read this one file — update it when the Government changes a list.
+- **On Vercel:** one Rust function (`api/rs.rs`) answers every `/api/` address; the old Node server stays as `api/node.js`, so going back is a one-line change in `vercel.json` (see DEPLOY-VERCEL.md).
+- **On your computer:** `cargo run --release` (needs Rust, see Quick start). The old `npm start` still works.
+
+## What's new in v8.2 — औषध व खत तपासणी (pesticide & fertilizer check) + much faster opening
+**New screen: औषध व खत तपासणी** (home tile, menu, and a button under Crop Doctor's chemical advice).
+The farmer takes a photo of a bottle / packet / bag label, or types the name (brand or technical, any language), picks the crop and area, and gets:
+- **Is it allowed?** Checked against the Government's banned / restricted list (PPQS, Insecticides (Prohibition) Order 2023, glyphosate order 2022) — including crop-specific bans (e.g. mancozeb on guava, chlorpyrifos on citrus, monocrotophos 36% SL). This list is in `lib/agri-inputs.js`, so it works even when AI is down and cannot be talked out of it by a wrong AI answer.
+- **From the label photo (खरं की खोटं?):** registration no., batch, expiry (expired packs are flagged), printed MRP, and red flags: no registration number, a number that does not look like a CIB&RC number, a registration number for a *different* chemical than the label, or a label that does not match the product found. (It cannot prove a product is genuine — it shows warning signs.)
+- **For your crop:** pests controlled, dose per acre and per 15 L pump, water, days to wait before harvest, max sprays — with its source and "the label is final".
+- **How it works + rotation:** IRAC / FRAC / HRAC group of every active ingredient (about 260 molecules built in) and which group to use next.
+- **Alternatives:** other brands with the same technical (cheaper ones), different-group products for rotation, organic / biological options — each with a one-tap "check".
+- **Real online selling price — never MRP.** The server opens each shop's own product page and reads the selling price from the page's own data (Shopify variant price, schema.org offers, sale-price tags). A price is shown only if the page itself confirms it; MRP-only pages, B2B "get quote" sites, wrong products and different strengths are dropped. Prices are normalised to ₹ per litre / kg, the best value is marked, and the cost of one acre dose (and for your whole area) is shown. Cheaper same-technical brands are compared separately.
+- **Fertilizers:** nutrients and the **government fixed price** for urea (₹266.50 per 45 kg bag = ₹242 + neem coating & taxes) and DAP (₹1,350 per 50 kg) with "the shop cannot charge more — complain to 1800-180-1551".
+- **Your shop's price:** type what the village shop asks; the app tells you how much cheaper (or costlier) the best online price is.
+- Recent checks are kept on the phone (open instantly, even offline); listen, share and PDF like the other screens.
+
+**Faster opening (tested on a 4× slower phone CPU):** opening the app again now takes **about 0.5–0.6 s on slow 4G and on rural 3G** (was about 1.5 s and 5 s), and the same with no internet. The app's own files are now taken straight from the phone; new versions download in the background and switch over on their own (never a reload loop). The first visit uses about 40% less data in total (the offline copy no longer downloads everything a second time); the very first open is a little slower (+0.2–0.5 s) because of the big new screen. News is kept on the phone and shows at once; work not needed for the first screen waits until the phone is idle.
+
+**Fixes:** offline banner could make the page wider than the phone in Marathi/Hindi; Docker image now includes the new `lib/` folder.
+
+## What's new in v8.1.3
+- Crop Doctor result: on narrow phones the disease name no longer gets squeezed to one word per line (Listen / PDF buttons move to their own line).
+
+## What's new in v8.1.2
+- Crop photos: back to the v8.0 photo picker (it gave better plant photos). The download tool uses the same picker.
+
 ## What's new in v8.1.1
 - News card: the photo fills the top half of the screen edge to edge, the news is in the bottom half. Very small or very tall photos are shown whole on a blurred copy so they never look blurry or over-zoomed.
 
 ## What's new in v8.1 — clear news & crop photos
 - **News photos are never stretched, zoomed or blurry.** The full-screen news card shows the *whole* photo, sharp, on a soft blurred copy of itself. Small feed photos are swapped automatically for the article's own big photo; when no bigger one exists the photo is shown at its real size instead of being blown up. Broken photos fall back to the big one, then to the coloured card. Home cards and the reader keep the whole photo when its shape doesn't fit the frame.
-- **Better automatic crop photos.** The picker now scores many Wikimedia Commons photos (prefers "Quality images", wide, large, plant-in-field; rejects food, seeds, market stalls, drawings, tiny files) instead of taking the first search result.
 - **One command to download real photos for every crop:** `node tools/get-crop-photos.js` (see *Adding your own photos*). Saves 1280 px JPEGs to `public/img/crops/`, writes `CREDITS.csv` and `photo-review.html`.
 
 ## What's new in v8.0 — production release
@@ -100,15 +147,17 @@ All screens switch instantly between **मराठी / हिंदी / Engli
 
 ## Quick start (5 minutes)
 
-### 1. Install Node.js
-Download and install **Node.js 18 or newer** from <https://nodejs.org> (choose the "LTS" version).
-Check it worked — open a terminal (Command Prompt / PowerShell on Windows) and run:
+### 1. Install Rust (one time)
+- **Windows:** download and run **rustup-init.exe** from <https://rustup.rs>. If it says the *Visual Studio C++ build tools* are missing, let it install them (tick **Desktop development with C++**). Then close and reopen PowerShell.
+- **macOS / Linux:** `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+
+Check it worked:
 
 ```bash
-node --version
+cargo --version
 ```
 
-You should see `v18` or higher. No other packages are needed — the project has **zero dependencies**.
+> Prefer Node.js? The old server is still included: install **Node.js 18 or newer** from <https://nodejs.org> and use `npm start` in step 4 instead. It has the same features.
 
 ### 2. Get your free Gemini API key
 1. Go to **<https://aistudio.google.com/app/apikey>** and sign in with a Google account.
@@ -136,12 +185,12 @@ GEMINI_API_KEY=paste-your-key-here
 ### 4. Run it
 
 ```bash
-npm start
-# or
-node server.js
+cargo run --release
 ```
 
-Open **<http://localhost:3000>** in Chrome. Done!
+The first time, it downloads the Rust libraries and builds the server (about 2–5 minutes). After that it starts in under a second. Open **<http://localhost:3000>** in Chrome. Done!
+
+Old Node.js server: `npm start` (or `node server.js`).
 
 The terminal shows which AI model was picked automatically (the newest free Gemini "Flash" model available to your key).
 
@@ -155,12 +204,12 @@ When Gemini's free limit is reached, Ankurit can automatically use a second prov
 2. Add it to `.env`:
 
 ```
-OPENAI_API_KEY=your-groq-key
-OPENAI_BASE_URL=https://api.groq.com/openai/v1
-OPENAI_MODEL=llama-3.3-70b-versatile
+GROQ_API_KEY=your-groq-key
 ```
 
-Any **OpenAI-compatible** API works (OpenRouter, OpenAI, a local Ollama server, etc.) — just change the base URL and model. Photo scanning stays on Gemini unless you set `OPENAI_VISION=true` with a model that can read images.
+That is all — the default Groq models (`openai/gpt-oss-120b` for text, `qwen/qwen3.8-27b` for photos) are in `lib/ai-config.json`. Mistral (`MISTRAL_API_KEY`) and OpenRouter (`OPENROUTER_API_KEY` + `OPENROUTER_MODEL`) work the same way; for any other service use `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL`.
+
+Any **OpenAI-compatible** API works (OpenRouter, OpenAI, a local Ollama server, etc.) — just change the base URL and model. With `OPENAI_*`, photo scanning stays on Gemini unless you set `OPENAI_VISION=true` (or `OPENAI_VISION_MODEL`) with a model that can read images.
 
 ---
 
@@ -175,18 +224,19 @@ Note: browsers only allow the **microphone** on `https://` sites or `localhost`,
 
 ## Deploy online (free options)
 
-The app is a single Node.js server, so it runs on almost any host. Ready-made files are included:
-`render.yaml` (Render one-click Blueprint), `Dockerfile`, and `deploy/nginx-ankurit.conf` (VPS + HTTPS).
-See the full hosting guide for step-by-step instructions.
+The server is one small program plus the `public/` folder, so it runs on almost any host. Ready-made files are included:
+`vercel.json` (Vercel), `render.yaml` (Render one-click Blueprint), `Dockerfile`, and `deploy/nginx-ankurit.conf` (VPS + HTTPS).
+
+**Vercel:** see DEPLOY-VERCEL.md.
 
 **Render.com (free web service)**
 1. Push this folder to a GitHub repository (the `.gitignore` already keeps `.env` out).
-2. On Render: **New → Web Service →** pick the repo.
-3. Build command: *(leave empty)* · Start command: `node server.js`
-4. Add environment variable `GEMINI_API_KEY` (and the optional ones).
-5. Deploy — you get an `https://…onrender.com` address.
+2. On Render: **New → Blueprint →** pick the repo (uses `render.yaml`), or **New → Web Service** with runtime **Rust**,
+   Build command `cargo build --release --bin ankurit`, Start command `./target/release/ankurit`.
+3. Add environment variable `GEMINI_API_KEY` (and the optional ones).
+4. Deploy — you get an `https://…onrender.com` address. (The first build takes a few minutes.)
 
-**Railway, Fly.io, any VPS:** same idea — run `node server.js` and set the environment variables. The server reads `PORT` automatically.
+**Railway, Fly.io, any VPS:** use the `Dockerfile` (it builds the Rust server), or build it yourself with `cargo build --release` and run `target/release/ankurit` from the project folder (it serves `public/` and reads `.env` there). The server reads `PORT` automatically.
 
 > ⚠️ Never put your API key inside the `public/` files or commit `.env`. The key lives only on the server; the browser never sees it.
 
@@ -196,11 +246,33 @@ See the full hosting guide for step-by-step instructions.
 
 ```
 ankurit/
-├── server.js            ← web server + secure AI proxy (Gemini / OpenAI-compatible)
+├── Cargo.toml           ← Rust server: name, libraries, build settings
+├── build.rs             ← builds the list of your photos into the server (for Vercel)
+├── src/                 ← the Rust server (same features as server.js)
+│   ├── main.rs          ← run on your computer / server:  cargo run --release
+│   ├── lib.rs           ← every /api/ address → its handler
+│   ├── ai.rs            ← secure AI proxy (Gemini first, then Groq / Mistral / OpenRouter), streaming answers
+│   ├── aiconf.rs        ← reads lib/ai-config.json, picks and orders the Gemini models
+│   ├── news.rs, weather.rs, geo.rs, mandi.rs, schemes.rs, photos.rs
+│   ├── input.rs, agri.rs, prices.rs ← pesticide & fertilizer check, online selling prices (safe page fetch)
+│   └── config.rs, util.rs, net.rs, jsre.rs, statics.rs
+├── api/
+│   ├── rs.rs            ← Vercel function (Rust) — answers every /api/ address
+│   └── node.js          ← Vercel fallback (the old Node.js server), off unless vercel.json points to it
+├── server.js            ← the old Node.js server (still works: npm start)
+├── lib/
+│   ├── ai-config.json   ← AI settings for both servers: thinking level, length, temperature, wait time per task; model rules; backup defaults
+│   ├── agri-data.json   ← banned / restricted pesticides, IRAC-FRAC-HRAC groups, govt fertilizer prices (update when the Government changes them)
+│   ├── agri-inputs.js   ← Node.js code that reads agri-data.json
+│   └── prices.js        ← Node.js online selling-price check
+├── tests/               ← cargo test: Rust answers must equal the Node answers (golden.json)
+├── tools/set-version.js ← sets a new version everywhere (run it whenever public/ changes)
+├── rustfmt.toml         ← code formatting rules (cargo fmt)
 ├── package.json
 ├── .env.example         ← copy to .env and add your key
+├── vercel.json          ← Vercel settings
 ├── render.yaml          ← Render Blueprint (one-click deploy)
-├── Dockerfile           ← container image
+├── Dockerfile           ← container image (Rust server)
 ├── deploy/nginx-ankurit.conf ← Nginx + HTTPS config for a VPS
 └── public/              ← everything the browser loads
     ├── index.html
@@ -218,10 +290,10 @@ ankurit/
 - **Add a crop:** add an entry to `CROPS` in `public/js/data.js` (copy an existing one). Pest and disease keys must exist in `PESTS` / `DISEASES`.
 - **Add districts for another state:** add the state to `DISTRICTS` in `data.js` — the app then shows a dropdown instead of a text box.
 - **Change any text / translation:** edit `public/js/i18n.js` (same key in `en`, `hi`, `mr`).
-- **Change colours / fonts:** CSS variables at the top of `public/css/style.css`.
-- **Change AI behaviour:** the shared expert persona is `EXPERT` / `sysPrompt()` in `app.js`; each feature's prompt is in `runGuide`, `runReco`, `runScan`, `runReview`, `chatRules`, `runSoilPlan`, `runSoilRead`, `runNewsAI`. Temperature and length per task are in `TASKS` in `server.js` (low temperature = more factual).
+- **Change colours / fonts:** CSS variables at the top of `public/css/style.css`; the glass look (background, see-through cards, frosted bars) is the "v9.1 — premium glass" section at the end of the same file.
+- **Change AI behaviour:** the shared expert persona is `EXPERT` / `sysPrompt()` in `app.js`; each feature's prompt is in `runGuide`, `runReco`, `runScan`, `runReview`, `chatRules`, `runSoilPlan`, `runSoilRead`, `runNewsAI`. Thinking level, temperature, length and wait time per task are in `lib/ai-config.json` (used by both servers). Structured answers get a JSON Schema made from the example in their prompt (`schemaFor` in `adapters.js`) — keep the "Reply with ONLY JSON: {…}" example up to date and the schema follows.
 - **Add a foreign crop:** add it to `EXOTIC` in `data.js` with `x.good` / `x.ok` state lists and the money figures.
-- **Change news sources:** set `NEWS_FEEDS` in `.env` (see `.env.example`), or edit `DEFAULT_FEEDS` in `server.js`.
+- **Change news sources:** set `NEWS_FEEDS` in `.env` (see `.env.example`), or edit `default_feeds` in `src/news.rs` (and `DEFAULT_FEEDS` in `server.js` for the Node server).
 
 ## Where data is stored
 
@@ -240,7 +312,7 @@ On Google's **free** tier, requests may be used by Google to improve its product
 
 ## Check that AI works
 
-After `npm start`, open **http://localhost:3000/api/ai-check** in your browser. You should see `"ok": true` and the model name. If it says `ok: false`, the `problem` line tells you why (usually a missing or wrong `GEMINI_API_KEY`).
+After starting the server (`cargo run --release` or `npm start`), open **http://localhost:3000/api/ai-check** in your browser. You should see `"ok": true` and the model name. If it says `ok: false`, the `problem` line tells you why (usually a missing or wrong `GEMINI_API_KEY`).
 
 ## Deploy on Vercel
 
@@ -298,7 +370,7 @@ Free Gemini models are sometimes overloaded. Ankurit now tries several free mode
 
 - One **expert system instruction** (Indian agronomist, ICAR/SAU/KVK practices, organic first, CIB&RC-registered active ingredients only, no brand names, never invented numbers) is sent with every request, plus your location, date, season, your crops and your latest soil test.
 - Answers are forced into your language, with doses **per 15-litre pump and per acre**.
-- Per-task settings: chat 0.4 temperature, guides 0.35, photo diagnosis 0.15, JSON 0.2. Broken JSON is retried automatically; a busy Gemini is retried once before switching to the backup provider.
+- Per-task settings (`lib/ai-config.json`): newest Gemini models get a thinking level (photo diagnosis high, guides / JSON / web search medium, chat low; Lite models at most low); older 2.5 models get temperature (chat 0.4, guides 0.35, photo 0.15, JSON 0.2) and a thinking budget. Structured answers follow a JSON Schema taken from each prompt's example. Broken JSON is retried automatically; a busy Gemini is retried once before switching to the backup provider.
 - Optional live Google Search for chat (current prices, schemes, weather): set `AI_WEB_SEARCH=true` in `.env`. Turns itself off if your model/key does not support it.
 
 ## Farm news
@@ -317,6 +389,9 @@ The server collects news every 15 minutes (`NEWS_REFRESH_MIN`) and keeps the las
 | Mic button missing | Voice input needs Chrome/Edge and an `https://` site or `localhost`. |
 | Read-aloud is in a Hindi voice for Marathi | Most devices have no Marathi voice; the Hindi voice reads Devanagari well. Android: Settings → Text-to-speech → install Marathi. |
 | Port 3000 busy | Set `PORT=4000` in `.env`. |
+| `cargo` not found | Install Rust (Quick start step 1), then close and reopen the terminal. |
+| Windows: `link.exe not found` while building | Run the Visual Studio Installer and add **Desktop development with C++** (rustup offers this), then build again. |
+| Changed a file in `public/` but the Rust server shows the old one | `public/` is read from disk on every request — reload the page (the phone's offline copy updates in the background). Only `src/`, `lib/agri-data.json` and `Cargo.toml` need `cargo run --release` again. |
 
 ---
 

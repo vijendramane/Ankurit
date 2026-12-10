@@ -1,0 +1,6 @@
+# Formatting for `cargo fmt` (checked by `cargo fmt --check`). Wide lines keep the one-line helpers readable.
+edition = "2021"
+max_width = 150
+use_small_heuristics = "Max"
+use_field_init_shorthand = true
+use_try_shorthand = true

@@ -6,11 +6,20 @@
     "bom1"
   ],
   "functions": {
-    "api/*.js": {
+    "api/rs.rs": {
+      "maxDuration": 120
+    },
+    "api/node.js": {
       "maxDuration": 120,
       "includeFiles": "public/img/**"
     }
   },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/rs?__path=$1"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

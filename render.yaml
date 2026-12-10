@@ -1,15 +1,15 @@
 # Render Blueprint — New → Blueprint → pick this repo → Apply.
+# v9 runs the Rust server (the first build takes a few minutes; later builds are faster).
+# To run the old Node.js server instead: runtime: node, buildCommand: npm install, startCommand: node server.js
 services:
   - type: web
     name: ankurit
-    runtime: node
+    runtime: rust
     plan: free
-    buildCommand: npm install
-    startCommand: node server.js
+    buildCommand: cargo build --release --bin ankurit
+    startCommand: ./target/release/ankurit
     healthCheckPath: /api/status
     envVars:
-      - key: NODE_VERSION
-        value: "22"
       - key: GEMINI_API_KEY
         sync: false          # Render asks you to paste it during setup
       - key: OPENAI_API_KEY  # optional Groq backup — leave empty if not used
@@ -17,6 +17,6 @@ services:
       - key: OPENAI_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: OPENAI_MODEL
-        value: llama-3.3-70b-versatile
+        value: openai/gpt-oss-120b   # Groq; defaults for every backup are in lib/ai-config.json
       - key: RATE_LIMIT_PER_MIN
         value: "30"

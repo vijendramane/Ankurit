@@ -1,0 +1,45 @@
+[package]
+name = "ankurit"
+version = "9.2.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+default-run = "ankurit"
+description = "Ankurit farm app server (Rust): AI proxy, news, weather, schemes, market prices, pesticide & fertilizer check"
+
+[lib]
+path = "src/lib.rs"
+
+# local / Docker server (serves public/ too):  cargo run --release
+[[bin]]
+name = "ankurit"
+path = "src/main.rs"
+
+# Vercel function (vercel.json rewrites every /api/* address here)
+[[bin]]
+name = "rs"
+path = "api/rs.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+axum = "0.8"
+tower = "0.5"
+vercel_runtime = { version = "2.4", features = ["axum"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "gzip", "brotli", "deflate", "json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+fancy-regex = "0.14"
+url = "2"
+futures-util = "0.3"
+tokio-stream = "0.1"
+bytes = "1"
+flate2 = "1"
+brotli = "7"
+unicode-normalization = "0.1"
+percent-encoding = "2"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = 3

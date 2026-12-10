@@ -4,6 +4,72 @@ Version 1 was a plain Node server, so on Vercel only the pages were published an
 nothing to answer it. From v4.1 the project has a `vercel.json` and an `api/` folder, so Vercel
 runs the AI, news, weather, location and photo services as **Vercel Functions** (Mumbai region).
 
+## v9.2 — update steps (opening screen and motion)
+Same as v9.1 below, with the new zip: `Expand-Archive -Force $HOME\Downloads\Ankurit_v9.2.zip $HOME\Downloads\ankurit-v92`, then `robocopy $HOME\Downloads\ankurit-v92\ankurit C:\Users\vijen\Downloads\ankurit-repo /E /XD .git node_modules target /XF .env`, `git status` (no `.env`, no `target/`), `git add -A`, `git commit -m "Ankurit v9.2 - opening screen and motion"`, `git push`. No settings change. If you are coming from v9.0, also do the v9.1 checks below. Phones switch to v9.2.0 by themselves on the next open.
+
+## v9.1 — update steps (AI settings, glass look)
+
+**Update steps (Windows PowerShell)**
+1. Unzip and copy as usual (robocopy never touches your `.env`):
+   ```
+   Expand-Archive -Force $HOME\Downloads\Ankurit_v9.1.zip $HOME\Downloads\ankurit-v91
+   robocopy $HOME\Downloads\ankurit-v91\ankurit C:\Users\vijen\Downloads\ankurit-repo /E /XD .git node_modules target /XF .env
+   ```
+2. If you have not done it for v9.0: delete the 12 old `api/*.js` files (step 2 of the v9.0 section below). `api` must contain only `node.js` and `rs.rs`.
+3. `git status` — `.env` and `target/` must **not** be listed. New files you will see: `lib/ai-config.json`, `src/aiconf.rs`, `tools/set-version.js`, `rustfmt.toml`. Then:
+   ```
+   git add -A
+   git commit -m "Ankurit v9.1 - AI settings for new models, glass look"
+   git push
+   ```
+
+**Check your Vercel Environment Variables once** (Settings → Environment Variables). No new variable is needed, but old values can hold the new version back:
+- `GEMINI_MODEL` — best **empty / deleted**: the server now picks the newest Flash models your key can use, with the right settings for each. Delete it if it says `gemini-2.0-…` or `gemini-1.5-…` (those models are switched off).
+- `OPENAI_MODEL` — if it says `llama-3.3-70b-versatile` (retired by Groq), change it to `openai/gpt-oss-120b` or delete it. (With Groq's address the server already moves to the new default by itself, but the log will remind you each hour.)
+- `AI_TIMEOUT_SEC` — can be deleted. Each kind of question now has its own wait time in `lib/ai-config.json`; this setting can only make waits longer.
+- Keys stay as they are (keep them as **Sensitive** variables; never put them in GitHub).
+
+**After the deploy:** open `https://<your-site>/api/status` (`"ai":true`) and, if you set `ADMIN_TOKEN`, `/api/ai-check?token=…` — it shows the model that answered. Phones switch to v9.1.0 by themselves the next time the app is opened (no reinstall).
+
+## v9.0 — the server is now Rust (read this first)
+
+**What changed on Vercel**
+- One Rust function, `api/rs.rs`, answers every `/api/` address (`vercel.json` rewrites `/api/(.*)` to `/api/rs?__path=$1`).
+- The 12 small `api/*.js` files are gone. `api/node.js` is the old Node.js server, kept only so you can go back quickly.
+- Vercel builds the Rust function by itself from `Cargo.toml` (Vercel's native Rust runtime — **still marked beta by Vercel**). No new settings and the **same environment variables**.
+- The first deploy takes longer (Rust compiles, about 3–6 minutes). Later deploys reuse Vercel's build cache.
+
+**Update steps (Windows PowerShell)**
+1. Unzip and copy as usual:
+   ```
+   Expand-Archive -Force $HOME\Downloads\Ankurit_v9.0.zip $HOME\Downloads\ankurit-v9
+   robocopy $HOME\Downloads\ankurit-v9\ankurit C:\Users\vijen\Downloads\ankurit-repo /E /XD .git node_modules target /XF .env
+   ```
+2. **Delete the 12 old function files** (robocopy does not delete files). If they stay, Vercel keeps answering with them (Node) instead of Rust:
+   ```
+   cd C:\Users\vijen\Downloads\ankurit-repo
+   git rm api/ai.js api/ai-check.js api/article.js api/cropimgs.js api/geosearch.js api/mandi.js api/news.js api/photocands.js api/revgeo.js api/schemes.js api/status.js api/weather.js
+   ```
+   Afterwards `api` must contain only `node.js` and `rs.rs`.
+3. `git status` — make sure `.env` and `target/` are **not** listed. Then:
+   ```
+   git add -A
+   git commit -m "Ankurit v9.0 - Rust server"
+   git push
+   ```
+
+**Check after the deploy**
+- Vercel → Deployments → the new deployment → **Functions**: you should see `api/rs.rs` (and `api/node.js`).
+- Open `https://<your-site>/api/status` → `{"ai":true,…}`. Then open the app and try news, weather, an AI answer and the pesticide check.
+- Vercel → **Logs**: the Rust server's own lines start with `[ankurit]`.
+
+**Going back to the Node.js server (one line)**
+In `vercel.json` change `"destination": "/api/rs?__path=$1"` to `"destination": "/api/node?__path=$1"`, then commit and push.
+To move back only one feature, add a line *above* the catch-all, for example
+`{"source": "/api/ai", "destination": "/api/node?__path=ai"}`.
+
+**If the Rust build fails on Vercel** (for example if Vercel changes its beta Rust runtime): switch to the Node server as above — the app keeps working while you look at the build log.
+
 ## 1. Put the new files in your GitHub repo
 1. Open the folder on your computer that is connected to your GitHub repo (the one with the hidden `.git` folder).
 2. Delete the old app files there **except** the `.git` folder (and your `.env` if you have one).
@@ -63,3 +129,18 @@ Running on your own computer still works the same: `npm start` → http://localh
 ## Optional (v8): private AI health check
 Add an Environment Variable `ADMIN_TOKEN` with any secret word (e.g. a long random password), then open
 `https://<your-site>.vercel.app/api/ai-check?token=<that word>` to see whether your AI keys work. Without the token the page says "not found" to everyone else.
+
+## v8.2 — pesticide & fertilizer check, faster opening
+- **Nothing new to set up.** No new environment variables are needed. The new address `/api/input` is answered by the existing
+  `api/schemes.js` function through a rewrite in `vercel.json`, so the project still has exactly **12 functions** (Hobby limit).
+- Copy the new `lib/` folder too (robocopy `/E` does this). `vercel.json` changed (new `rewrites` block) — push it.
+- The check uses Gemini *Grounding with Google Search* (same as Schemes). Each check uses up to 2 searches; answers are cached
+  on Vercel's network for 6–12 hours, so the same product checked again by any farmer costs nothing.
+- After deploy, open these once to see real data:
+  - `https://YOUR-APP.vercel.app/api/input?mode=info&q=Coragen&crop=tomato&cropn=Tomato&lang=mr`
+  - `https://YOUR-APP.vercel.app/api/input?mode=prices&q=Coragen&tech=Chlorantraniliprole%2018.5%25%20SC`
+  The second one lists only prices that were confirmed on the shop's own page. If it is empty, the shops may have blocked the
+  server or changed their pages — the app then shows "search on BigHaat / AgroStar / Amazon" buttons instead of a guess.
+- The app now opens from the phone's saved copy. After you push a new version, phones get it in the background and use it
+  on the next open (or at once if the farmer has not touched anything yet). **Always change the version in `public/sw.js`
+  (`V = ...`), the `?v=` numbers in `public/index.html` and the file list in `sw.js` when you change any file in `public/`.**

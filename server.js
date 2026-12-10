@@ -30,19 +30,28 @@ function splitKeys(v){ return String(v || '').split(/[,\s]+/).map(function(k){ r
 const GEMINI_KEYS = Array.from(new Set(splitKeys(process.env.GEMINI_API_KEY).concat(splitKeys(process.env.GEMINI_API_KEY_2), splitKeys(process.env.GEMINI_API_KEY_3), splitKeys(process.env.GEMINI_API_KEY_4), splitKeys(process.env.GEMINI_API_KEY_5))));
 const GEMINI_KEY = GEMINI_KEYS[0] || '';
 const GEMINI_BASE = (process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/$/, '');
-const OPENAI_KEY = (process.env.OPENAI_API_KEY || '').trim();
-const OPENAI_BASE = (process.env.OPENAI_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
-const OPENAI_MODEL = (process.env.OPENAI_MODEL || 'llama-3.3-70b-versatile').trim();
-const OPENAI_VISION = /^(1|true|yes)$/i.test(process.env.OPENAI_VISION || '');
+/* AI settings shared with the Rust server: lib/ai-config.json (AI_CONFIG_FILE=/path uses another copy). */
+const AICONF = (function(){
+  const bundled = require('./lib/ai-config.json');
+  const f = (process.env.AI_CONFIG_FILE || '').trim();
+  if(f){ try{ return JSON.parse(fs.readFileSync(f, 'utf8')); }catch(e){ console.warn('[ankurit] AI_CONFIG_FILE could not be used (' + e.message + ') — using lib/ai-config.json.'); } }
+  return bundled;
+})();
+const AIG = AICONF.gemini, AIB = AICONF.backups;
+const RE_FAMILY = new RegExp(AIG.family_pattern), RE_SKIP = new RegExp(AIG.skip_pattern), RE_LEGACY = new RegExp(AIG.legacy_pattern), RE_NO_SAMPLING = new RegExp(AIB.no_sampling_pattern);
+function backupDefault(name){ return AIB[name] || {}; }
 /* Free backup AI services (used when every Gemini key/model is busy or out of quota). Several keys per service allowed: KEY1,KEY2 */
 const BACKUPS = [];
 function addBackup(name, keys, base, model, vision){
-  splitKeys(keys).forEach(function(k, i){ if(model) BACKUPS.push({name: name + (i ? ' #' + (i + 1) : ''), key: k, base: String(base).replace(/\/$/, ''), model: model.trim(), vision: (vision || '').trim()}); });
+  splitKeys(keys).forEach(function(k, i){ if(model) BACKUPS.push({name: name + (i ? ' #' + (i + 1) : ''), service: name, key: k, base: String(base).replace(/\/$/, ''), model: model.trim(), vision: (vision || '').trim()}); });
 }
-addBackup('Groq', process.env.GROQ_API_KEY, process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1', process.env.GROQ_MODEL || 'llama-3.3-70b-versatile', process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct');
-addBackup('Mistral', process.env.MISTRAL_API_KEY, process.env.MISTRAL_BASE_URL || 'https://api.mistral.ai/v1', process.env.MISTRAL_MODEL || 'mistral-small-latest', process.env.MISTRAL_VISION_MODEL || 'mistral-small-latest');
-addBackup('OpenRouter', process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1', process.env.OPENROUTER_MODEL || '', process.env.OPENROUTER_VISION_MODEL || '');
-addBackup('Custom', process.env.OPENAI_API_KEY, OPENAI_BASE, (process.env.OPENAI_MODEL || 'llama-3.3-70b-versatile'), /^(1|true|yes)$/i.test(process.env.OPENAI_VISION || '') ? (process.env.OPENAI_MODEL || 'llama-3.3-70b-versatile') : '');
+[['Groq', 'GROQ'], ['Mistral', 'MISTRAL'], ['OpenRouter', 'OPENROUTER']].forEach(function(x){
+  const d = backupDefault(x[0]), env = function(k){ return (process.env[x[1] + '_' + k] || '').trim(); };
+  addBackup(x[0], env('API_KEY'), env('BASE_URL') || d.base, env('MODEL') || d.model || '', env('VISION_MODEL') || d.vision_model || '');
+});
+const CUSTOM_MODEL = (process.env.OPENAI_MODEL || '').trim() || backupDefault('Custom').model || '';
+const CUSTOM_VISION = /^(1|true|yes)$/i.test(process.env.OPENAI_VISION || '') ? ((process.env.OPENAI_VISION_MODEL || '').trim() || CUSTOM_MODEL) : '';
+addBackup('Custom', process.env.OPENAI_API_KEY, (process.env.OPENAI_BASE_URL || '').trim() || backupDefault('Custom').base || '', CUSTOM_MODEL, CUSTOM_VISION);
 const ANY_AI = GEMINI_KEYS.length > 0 || BACKUPS.length > 0;
 let WEB_SEARCH = /^(1|true|yes)$/i.test(process.env.AI_WEB_SEARCH || '');
 const RATE_PER_MIN = parseInt(process.env.RATE_LIMIT_PER_MIN || '30', 10);
@@ -85,6 +94,21 @@ const SEC_HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'st
 /* Limits per phone (anonymous random app id) AND a much higher limit per IP address — mobile networks in India put
    thousands of phones behind one IP, so a per-IP-only limit would block real farmers at busy times. */
 function clientId(req){ return String(req.headers['x-ankurit-client'] || '').replace(/[^a-z0-9-]/gi, '').slice(0, 40); }
+/* Requests per minute for each feature (per phone, per network address). LIMIT_<NAME>=phone/address changes one,
+   e.g. LIMIT_MANDI=60/2000. Same names and defaults as the Rust server (src/config.rs). */
+const uint = function(x){ x = String(x == null ? '' : x).trim(); return /^\d+$/.test(x) ? parseInt(x, 10) : NaN; };
+const LIMITS = (function(){
+  const d = {mandi: [40, 1500], weather: [30, 1500], geo: [20, 400], article: [30, 1000], check: [12, 600], prices: [12, 600], schemes: [8, 200]};
+  Object.keys(d).forEach(function(k){
+    const v = String(process.env['LIMIT_' + k.toUpperCase()] || '').split('/').map(uint);
+    const p = v[0] > 0 ? v[0] : d[k][0], i = v[1] > 0 ? v[1] : d[k][1];
+    d[k] = [p, Math.max(i, p)];
+  });
+  return d;
+})();
+/* Seconds the online price search may take (PRICE_SEARCH_SEC, 10–110, default 48). */
+const PRICE_SEARCH_MS = Math.min(110, Math.max(10, isNaN(uint(process.env.PRICE_SEARCH_SEC || '48')) ? 48 : uint(process.env.PRICE_SEARCH_SEC || '48'))) * 1000;
+function lim(req, bucket, name){ return limitOk(req, bucket, LIMITS[name][0], LIMITS[name][1]); }
 function limitOk(req, bucket, perPhone, perIp){
   const ip = clientIp(req), cid = clientId(req);
   if(!rateOk(ip, bucket + ':ip', perIp)) return false;
@@ -103,20 +127,51 @@ function normalise(messages){
     else out.push({role: role, content: content});
   });
   while(out.length && out[0].role !== 'user') out.shift();
+  while(out.length && out[out.length - 1].role !== 'user') out.pop();   /* newer models refuse a request ending with a model turn */
   return out;
 }
 
-/* ---------- AI tuning per kind of request ----------
-   Low temperature = factual and consistent (diagnosis, JSON, numbers).
-   Slightly higher for conversation so answers sound natural. */
-const TASKS = {
-  chat:   {temperature: 0.4,  topP: 0.9,  maxOutputTokens: 4096},
-  guide:  {temperature: 0.35, topP: 0.9,  maxOutputTokens: 8192},
-  json:   {temperature: 0.2,  topP: 0.85, maxOutputTokens: 8192},
-  vision: {temperature: 0.15, topP: 0.8,  maxOutputTokens: 8192},
-  short:  {temperature: 0.3,  topP: 0.9,  maxOutputTokens: 2048}
-};
-function taskOf(body){ return TASKS[body.task] ? body.task : (body.images && body.images.length ? 'vision' : (body.json ? 'json' : 'chat')); }
+/* ---------- AI settings per kind of request (lib/ai-config.json) ---------- */
+const TASKS = AICONF.tasks;
+const TASK_NAMES = ['chat', 'guide', 'json', 'vision', 'short'];
+function taskOf(body){ return TASK_NAMES.indexOf(body.task) > -1 ? body.task : (body.images && body.images.length ? 'vision' : (body.json ? 'json' : 'chat')); }
+const LEVELS = ['minimal', 'low', 'medium', 'high'];
+function capLevel(level, cap){ const r = function(l){ const i = LEVELS.indexOf(l); return i < 0 ? 2 : i; }; return r(level) <= r(cap) ? level : cap; }
+/* Gemini 3 and newer: a thinking level, no sampling settings (ignored there; future models refuse them).
+   Gemini 2.x: temperature, top_p and a thinking budget (not for Lite). */
+function generationConfig(model, task, json, schema, noThinking){
+  const t = TASKS[task] || TASKS.chat, lite = /lite/.test(model), cfg = {maxOutputTokens: t.max_output_tokens};
+  if(RE_LEGACY.test(model)){
+    cfg.temperature = t.temperature; cfg.topP = t.top_p;
+    if(!noThinking && !lite) cfg.thinkingConfig = {thinkingBudget: t.thinking_budget};
+  }else if(!noThinking) cfg.thinkingConfig = {thinkingLevel: lite ? capLevel(t.thinking_level, AIG.lite_max_thinking) : t.thinking_level};
+  if(json){ cfg.responseMimeType = 'application/json'; if(schema) cfg.responseJsonSchema = schema; }
+  return cfg;
+}
+/* Wait for the first words: the task's time (+15 s to upload photos), never less than AI_TIMEOUT_SEC (it can only make waits longer). */
+function firstByteMs(task, images){
+  const photos = images ? 15000 : 0;
+  return Math.max((TASKS[task] || TASKS.chat).first_byte_sec * 1000 + (task === 'vision' ? 0 : photos), AI_TIMEOUT_MS + photos);
+}
+/* Choose and order Gemini models from the names the key can use: aliases first, newest numbered Flash, then Lite. */
+function orderModels(names){
+  const fa = [], la = [], full = [], lite = [];
+  names.forEach(function(n){
+    if(RE_SKIP.test(n)) return;
+    const m = n.match(RE_FAMILY); if(!m) return;
+    const isLite = !!m[2], v = m[1] != null ? parseFloat(m[1]) : null;
+    if(v == null) (isLite ? la : fa).push(n); else (isLite ? lite : full).push([v, n]);
+  });
+  const byCfg = function(a, b){ const ia = AIG.aliases.indexOf(a), ib = AIG.aliases.indexOf(b); return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib); };
+  fa.sort(byCfg); la.sort(byCfg);
+  const desc = function(a, b){ return b[0] - a[0]; };
+  full.sort(desc); lite.sort(desc);
+  const fl = fa.concat(full.map(function(x){ return x[1]; })), ll = la.concat(lite.map(function(x){ return x[1]; }));
+  const max = Math.max(1, AIG.max_models), liteSlots = Math.min(ll.length, 2, max - 1), fullSlots = Math.max(1, max - liteSlots);
+  let out = fl.slice(0, fullSlots).concat(ll.slice(0, liteSlots));
+  if(!out.length) out = names.filter(function(n){ return /flash/.test(n) && !RE_SKIP.test(n); }).slice(0, max);
+  return out;
+}
 
 /* ---------- Gemini ----------
    Several free Flash models are tried in order. If one is overloaded (503),
@@ -129,10 +184,10 @@ function cleanModel(v){
 }
 const ENV_MODEL = cleanModel(process.env.GEMINI_MODEL);
 if((process.env.GEMINI_MODEL || '').trim() && !ENV_MODEL) console.warn('[ankurit] GEMINI_MODEL in .env is not a valid model name ("' + process.env.GEMINI_MODEL + '") — ignoring it and choosing a model automatically.');
-const PREFERRED = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
-const FIRST_BYTE_MS = parseInt(process.env.AI_TIMEOUT_SEC || '25', 10) * 1000;   /* give up on a model that has not started answering */
+const ENV_MODELS = String(process.env.GEMINI_MODELS || '').split(',').map(cleanModel).filter(Boolean);   /* your own model order */
+const AI_TIMEOUT_MS = (parseInt(process.env.AI_TIMEOUT_SEC || '0', 10) || 0) * 1000;   /* shortest wait for any task (0 = per-task times only) */
 const IDLE_MS = 30000;                                                            /* …or that stops in the middle */
-let geminiModels = null, geminiModel = ENV_MODEL || PREFERRED[0];
+let geminiModels = null, geminiModel = ENV_MODEL || AIG.fallback_models[0];
 const resting = new Map();          /* model → time until which we skip it */
 const badModels = new Set();        /* names that do not exist for this key */
 async function listGeminiModels(){
@@ -143,24 +198,17 @@ async function listGeminiModels(){
     const j = await r.json();
     names = (j.models || []).filter(function(m){ return (m.supportedGenerationMethods || []).indexOf('generateContent') > -1; }).map(function(m){ return String(m.name).replace(/^models\//, ''); });
   }catch(e){ console.warn('[ankurit] Could not list Gemini models:', e.message); }
-  let list = PREFERRED.filter(function(n){ return !names.length || names.indexOf(n) > -1; });
-  if(names.length && list.length < 2){   /* unusual key: add any other plain Flash models */
-    names.filter(function(n){ return /flash/.test(n) && !/(live|image|tts|audio|transcribe|translate|embedding|exp|preview)/.test(n) && list.indexOf(n) < 0; }).forEach(function(n){ list.push(n); });
-  }
+  let list = names.length ? orderModels(names) : AIG.fallback_models.slice();
+  if(ENV_MODELS.length) list = ENV_MODELS.slice();
   if(ENV_MODEL) list = [ENV_MODEL].concat(list.filter(function(n){ return n !== ENV_MODEL; }));
-  if(!list.length) list = PREFERRED.slice();
+  if(!list.length) list = AIG.fallback_models.slice();
   if(names.length) geminiModels = list;   /* keep trying to list next time if listing failed */
   return list;
 }
 async function pickGeminiModel(){ const l = await listGeminiModels(); return l[0]; }
-function thinkingFor(model, task){
-  /* Gemini 2.5 models "think" before answering. Limit it so answers start quickly. */
-  if(!/(2\.5-flash(?!-lite)|^gemini-flash-latest$|gemini-3[\w.-]*flash(?!-lite))/.test(model)) return null;
-  return {thinkingBudget: {short: 0, chat: 0, json: 512, vision: 1536, guide: 1024}[task] || 512};
-}
 const badKeys = new Set(), keyRest = new Map();   /* key|model → time */
 function keyTag(k){ return 'key #' + (GEMINI_KEYS.indexOf(k) + 1); }
-async function streamGemini(model, body, onDelta, useTools, noThinking, key){
+async function streamGemini(model, body, onDelta, useTools, noThinking, key, noSchema){
   key = key || GEMINI_KEY;
   const msgs = normalise(body.messages);
   const contents = msgs.map(function(m){ return {role: m.role === 'assistant' ? 'model' : 'user', parts: [{text: m.content}]}; });
@@ -168,17 +216,14 @@ async function streamGemini(model, body, onDelta, useTools, noThinking, key){
     const last = contents[contents.length - 1];
     body.images.slice(0, 3).forEach(function(im){ last.parts.push({inline_data: {mime_type: String(im.mime || 'image/jpeg'), data: String(im.data || '')}}); });
   }
-  const task = taskOf(body), cfg = Object.assign({}, TASKS[task]);
-  if(body.json) cfg.responseMimeType = 'application/json';
-  const th = noThinking ? null : thinkingFor(model, task);
-  if(th) cfg.thinkingConfig = th;
-  const payload = {contents: contents, generationConfig: cfg};
+  const task = taskOf(body), schema = (noSchema || useTools) ? null : (body.schema || null);
+  const payload = {contents: contents, generationConfig: generationConfig(model, task, !!body.json, schema, noThinking)};
   if(body.system) payload.systemInstruction = {parts: [{text: String(body.system).slice(0, 20000)}]};
   if(useTools) payload.tools = [{google_search: {}}];
 
   const ac = new AbortController(); let timer = null, timedOut = false;
   const arm = function(ms){ clearTimeout(timer); timer = setTimeout(function(){ timedOut = true; ac.abort(); }, ms); };
-  arm(FIRST_BYTE_MS + (body.images && body.images.length ? 15000 : 0));
+  arm(firstByteMs(task, !!(body.images && body.images.length)));
   try{
     const r = await fetch(GEMINI_BASE + '/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
       method: 'POST', headers: {'Content-Type': 'application/json', 'x-goog-api-key': key}, body: JSON.stringify(payload), signal: ac.signal
@@ -188,6 +233,7 @@ async function streamGemini(model, body, onDelta, useTools, noThinking, key){
       const err = upstreamError('gemini', r.status, t, model + (GEMINI_KEYS.length > 1 ? ', ' + keyTag(key) : ''));
       if(r.status === 404 || (r.status === 400 && /model/i.test(t) && !/API key|thinking/i.test(t))) err.badModel = true;
       if(r.status === 400 && /thinking/i.test(t)) err.noThinking = true;
+      if(r.status === 400 && schema && /schema/i.test(t)){ err.badSchema = true; err.badModel = false; }
       throw err;
     }
     let got = false;
@@ -216,16 +262,17 @@ async function geminiProvider(body, onDelta, state){
     const fresh = keys.filter(function(k){ return !(keyRest.get(k + '|' + model) > Date.now()); });
     for(const key of (fresh.length ? fresh : keys)){
       if(state.closed) return;
-      if(Date.now() - state.t0 > 75000) throw lastErr || new Error('AI took too long');
+      if(Date.now() - state.t0 > AIG.give_up_sec * 1000) throw lastErr || new Error('AI took too long');
       try{
-        await streamGemini(model, body, onDelta, tools, state.noThinking, key);
+        await streamGemini(model, body, onDelta, tools, state.noThinking, key, state.noSchema);
         if(geminiModel !== model){ geminiModel = model; console.log('[ankurit] Answered by Gemini model:', model); }
         state.model = model + (GEMINI_KEYS.length > 1 ? ' (' + keyTag(key) + ')' : '');
         return;
       }catch(e){
         lastErr = e;
         if(state.sent > 0) throw e;                                  /* never mix two half answers */
-        if(e.noThinking && !state.noThinking){ state.noThinking = true; try{ await streamGemini(model, body, onDelta, tools, true, key); state.model = model; return; }catch(e2){ lastErr = e = e2; } }
+        if(e.noThinking && !state.noThinking){ state.noThinking = true; try{ await streamGemini(model, body, onDelta, tools, true, key, state.noSchema); state.model = model; return; }catch(e2){ lastErr = e = e2; } }
+        if(e.badSchema && !state.noSchema && !state.sent){ state.noSchema = true; console.warn('[ankurit] ' + model + ' refused the answer schema — using plain JSON.'); try{ await streamGemini(model, body, onDelta, tools, state.noThinking, key, true); state.model = model; return; }catch(e2){ lastErr = e = e2; } }
         if(tools && e.status === 400 && !e.badModel && !/API key/i.test(e.raw || '')){ console.warn('[ankurit] Web search not available for this model/key — turning it off.'); WEB_SEARCH = false; return geminiProvider(body, onDelta, state); }
         if(e.code === 'not_granted'){ badKeys.add(key); console.warn('[ankurit] Gemini ' + keyTag(key) + ' is not valid — skipping it.'); continue; }
         if(e.code === 'rate_limited'){ keyRest.set(key + '|' + model, Date.now() + (/per ?day|PerDay|daily/i.test(e.raw || '') ? 3 * 3600000 : 60000)); continue; }   /* quota of this key → next key */
@@ -240,24 +287,59 @@ async function geminiProvider(body, onDelta, state){
 }
 
 /* ---------- OpenAI-compatible (Groq, OpenRouter, OpenAI…) ---------- */
+const badBackups = new Map();   /* name|model → time until which this backup is skipped */
+const RE_GONE_MODEL = /decommission|deprecat|no longer (supported|available)|not (found|exist|available|supported)|does not exist|unknown model|invalid model|model_not_found/i;
+function backupModelBad(bk, model){ return badBackups.get(bk.name + '|' + model) > Date.now(); }
+/* The model a backup should use now: its configured model or, once that one was refused as retired / unknown, the current
+   default from lib/ai-config.json (only on the same service). '' = skip this backup for a while. */
+function backupModel(bk, images){
+  const configured = images ? bk.vision : bk.model;
+  if(!configured) return '';
+  if(!backupModelBad(bk, configured)) return configured;
+  const d = backupDefault(bk.service), fallback = (images ? d.vision_model : d.model) || '';
+  const same = String(bk.base).replace(/\/+$/, '') === String(d.base || '').replace(/\/+$/, '');
+  return same && fallback && fallback !== configured && !backupModelBad(bk, fallback) ? fallback : '';
+}
+function backupResting(bk, images){ return !backupModel(bk, images); }
+/* One backup service: its model, or the current default model when the saved one turns out to be retired. */
 async function openaiProvider(body, onDelta, state, bk){
+  const hasImg = !!(body.images && body.images.length);
+  let last = null;
+  for(let i = 0; i < 2; i++){
+    const model = backupModel(bk, hasImg);
+    if(!model) break;
+    try{ return await openaiOnce(body, onDelta, state, bk, model); }
+    catch(e){ if(!e.badModel) throw e; last = e; }   /* marked as retired inside: the next round takes the default model */
+  }
+  throw last || Object.assign(new Error(bk.name + ' has no usable model right now'), {code: 'busy'});
+}
+async function openaiOnce(body, onDelta, state, bk, model){
   const hasImg = body.images && body.images.length;
-  const model = hasImg ? bk.vision : bk.model;
   const msgs = normalise(body.messages).map(function(m){ return {role: m.role, content: m.content}; });
   if(hasImg && msgs.length){
     const last = msgs[msgs.length - 1];
     last.content = [{type: 'text', text: last.content}].concat(body.images.slice(0, 3).map(function(im){ return {type: 'image_url', image_url: {url: 'data:' + (im.mime || 'image/jpeg') + ';base64,' + im.data}}; }));
   }
   if(body.system) msgs.unshift({role: 'system', content: String(body.system).slice(0, 20000)});
-  const cfg = TASKS[taskOf(body)];
-  const payload = {model: model, messages: msgs, temperature: cfg.temperature, top_p: cfg.topP, max_tokens: Math.min(cfg.maxOutputTokens, 8000), stream: true};
+  const task = taskOf(body), cfg = TASKS[task];
+  const payload = {model: model, messages: msgs, max_tokens: Math.min(cfg.max_output_tokens, AIB.max_tokens || 8000), stream: true};
+  if(!RE_NO_SAMPLING.test(model)){ payload.temperature = cfg.temperature; payload.top_p = cfg.top_p; }   /* reasoning models choose their own */
   if(body.json) payload.response_format = {type: 'json_object'};
   const ac = new AbortController(); let timer = null, timedOut = false;
   const arm = function(ms){ clearTimeout(timer); timer = setTimeout(function(){ timedOut = true; ac.abort(); }, ms); };
-  arm(FIRST_BYTE_MS + (hasImg ? 15000 : 0));
+  arm(firstByteMs(task, !!hasImg));
   try{
     const r = await fetch(bk.base + '/chat/completions', {method: 'POST', headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + bk.key, 'HTTP-Referer': 'https://ankurit.app', 'X-Title': 'Ankurit'}, body: JSON.stringify(payload), signal: ac.signal});
-    if(!r.ok){ const t = await r.text().catch(function(){ return ''; }); throw upstreamError(bk.name, r.status, t, model); }
+    if(!r.ok){
+      const t = await r.text().catch(function(){ return ''; });
+      const err = upstreamError(bk.name, r.status, t, model);
+      /* a retired or unknown model: skip this backup for a while instead of trying it on every question */
+      if(r.status === 404 || (r.status === 400 && RE_GONE_MODEL.test(t) && !/API key|API_KEY|api_key|PERMISSION_DENIED/i.test(t))){
+        err.badModel = true; badBackups.set(bk.name + '|' + model, Date.now() + (AIB.bad_model_minutes || 60) * 60000);
+        console.warn('[ankurit] ' + bk.name + ' model "' + model + '" is not available (retired or unknown) — update it in your settings; defaults are in lib/ai-config.json.');
+      }
+      throw err;
+    }
     await readSSE(r.body, function(data){
       if(data === '[DONE]') return;
       const j = JSON.parse(data);
@@ -303,7 +385,7 @@ const aiCache = new Map(), AI_CACHE_MS = 6 * 3600000;
 const FAST_CHAT = /^groq$/i.test((process.env.AI_FAST || '').trim());
 function aiCacheKey(body){
   const t = taskOf(body); if(t === 'chat' && body.messages.length > 1) return '';   /* follow-up chat depends on the conversation */
-  return require('crypto').createHash('sha1').update(JSON.stringify([t, body.system || '', body.messages, !!body.json])).digest('hex');
+  return require('crypto').createHash('sha1').update(JSON.stringify([t, body.system || '', body.messages, !!body.json, body.schema || null])).digest('hex');
 }
 async function handleAI(req, res){
   if(!originOk(req)) return sendJSON(res, 403, {code: 'forbidden'});
@@ -316,6 +398,9 @@ async function handleAI(req, res){
   const okMsg = function(m){ return m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.length <= 24000; };
   if(body.messages.length > 40 || !body.messages.every(okMsg) || (body.system != null && (typeof body.system !== 'string' || body.system.length > 24000))) return sendJSON(res, 400, {code: 'invalid_request'});
   if(body.images != null && (!Array.isArray(body.images) || body.images.length > 3 || !body.images.every(function(im){ return im && typeof im.data === 'string' && im.data.length <= 9 * 1024 * 1024 && /^image\/(jpeg|png|webp|heic|heif)$/i.test(String(im.mime || '')); }))) return sendJSON(res, 400, {code: 'image_rejected'});
+  /* optional JSON Schema for the answer (Gemini structured output; other services get plain JSON mode) */
+  if(body.schema != null && (typeof body.schema !== 'object' || Array.isArray(body.schema) || JSON.stringify(body.schema).length > 20000)) return sendJSON(res, 400, {code: 'invalid_request'});
+  if(body.schema) body.json = true;
   const hasImages = Array.isArray(body.images) && body.images.length > 0;
 
   res.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no'});
@@ -328,7 +413,7 @@ async function handleAI(req, res){
   if(hit && Date.now() - hit.at < AI_CACHE_MS){ onDelta(hit.text); res.end(); return; }
   if(ckey){ const orig = onDelta; state.all = ''; onDelta = function(t){ state.all += t; orig(t); }; }
   const order = [];
-  const backups = BACKUPS.filter(function(bk){ return !hasImages || bk.vision; }).map(function(bk){ return function(b, d, st){ return openaiProvider(b, d, st, bk); }; });
+  const backups = BACKUPS.filter(function(bk){ return (!hasImages || bk.vision) && !backupResting(bk, hasImages); }).map(function(bk){ return function(b, d, st){ return openaiProvider(b, d, st, bk); }; });
   /* quick answers (news in simple words, short replies) and — if AI_FAST=groq — chat go to Groq first: it starts answering in under a second */
   const fastFirst = !hasImages && BACKUPS.length && BACKUPS[0].name === 'Groq' && (taskOf(body) === 'short' || (FAST_CHAT && taskOf(body) === 'chat'));
   if(fastFirst) order.push(backups.shift());
@@ -621,7 +706,7 @@ const CROP_WIKI = {
 };
 const IMG_CACHE_FILE = ON_VERCEL ? '/tmp/ankurit-crop-photos.json' : path.join(__dirname, '.crop-photos.json');
 let cropImgs = {at: 0, map: {}}, cropImgBusy = null;
-try{ cropImgs = JSON.parse(fs.readFileSync(IMG_CACHE_FILE, 'utf8')); if(cropImgs.v !== 4) cropImgs.at = 0; }catch(e){}
+try{ cropImgs = JSON.parse(fs.readFileSync(IMG_CACHE_FILE, 'utf8')); if(cropImgs.v !== 5) cropImgs.at = 0; }catch(e){}
 /* second-choice article titles, tried when the first one has no photo */
 const CROP_WIKI_ALT = {vari:'Little millet', jowar:'Sorghum', ragi:'Finger millet', matki:'Moth bean', kulith:'Horse gram', pavta:'Lablab purpureus', ghevada:'Lablab', rajma:'Common bean', niger:'Niger seed', castor:'Castor oil plant', mulberry:'Mulberry', betel:'Piper betle', arecanut:'Areca catechu', bottlegourd:'Lagenaria siceraria', bittergourd:'Bitter melon', ridgegourd:'Luffa', spongegourd:'Luffa cylindrica', snakegourd:'Snake gourd', ivygourd:'Ivy gourd', drumstick:'Moringa', clusterbean:'Cyamopsis tetragonoloba', suran:'Elephant foot yam', lalmath:'Amaranth', ambadi:'Hibiscus sabdariffa', mint:'Mentha spicata', curryleaf:'Murraya koenigii', lime:'Lime (fruit)', chiku:'Manilkara zapota', custardapple:'Sugar-apple', orange:'Orange (fruit)', mosambi:'Sweet lemon', kokum:'Kokum', jamun:'Jambul', ber:'Indian jujube', amla:'Indian gooseberry', tuberose:'Tuberose', mogra:'Arabian jasmine', aster:'Callistephus chinensis', napier:'Napier grass', lucerne:'Medicago sativa', lettuce:'Lettuce', passionfruit:'Passion fruit', mushroom:'Oyster mushroom', chia:'Chia seed', ccapsicum:'Bell pepper', marigold:'Tagetes', shevanti:'Chrysanthemum indicum', dragonfruit:'Selenicereus undatus', vigna:'', colocasia:'Colocasia esculenta'};
 async function wikiThumbs(titleOf){
@@ -683,11 +768,21 @@ async function rankedPhotos(id, qs, meta){
   }
   return out.sort(function(a, b){ return b.score - a.score; });
 }
-async function commonsPhoto(id){
-  const q = photoQuery(id);
-  const list = await rankedPhotos(id, [{q: q + ' incategory:"Quality images"', n: 12, qi: true}, {q: q, n: 20}]);
-  return list.length && list[0].score >= 1 ? list[0].url : '';
+/* Automatic crop photo: the first good result of a plain Commons search for the crop plant (same picker as v8.0,
+   which gave the best-looking photos). Food, drawings, maps and small files are skipped. */
+async function firstPhoto(id, meta){
+  const url = COMMONS_BASE + '/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime|size' + (meta ? '|extmetadata&iiextmetadatafilter=LicenseShortName|Artist' : '') + '&iiurlwidth=1280&gsrsearch=' + encodeURIComponent(photoQuery(id) + ' filetype:bitmap');
+  const j = JSON.parse(await getText(url));
+  const pages = ((j.query || {}).pages || []).sort(function(a, b){ return (a.index || 0) - (b.index || 0); });
+  for(const pg of pages){
+    const ii = (pg.imageinfo || [])[0]; if(!ii) continue;
+    if(!/jpeg/.test(ii.mime || '') || BAD_PHOTO.test(pg.title || '') || (ii.width || 0) < 500 || (ii.height || 0) < 300) continue;
+    const em = ii.extmetadata || {}, txt = function(k){ return em[k] ? String(em[k].value || '').replace(/<[^>]+>/g, '').trim() : ''; };
+    return {url: ii.thumburl || ii.url, file: String(pg.title || ''), title: String(pg.title || '').replace(/^File:/, '').replace(/\.[a-z]+$/i, ''), w: ii.width, h: ii.height, license: txt('LicenseShortName'), artist: txt('Artist')};
+  }
+  return null;
 }
+async function commonsPhoto(id){ const p = await firstPhoto(id); return p ? p.url : ''; }
 /* Photos picked by you on the in-app photo review page (#photos) and saved in public/img/crop-photos.json */
 let chosenCache = null;
 function chosenPhotos(){
@@ -697,7 +792,7 @@ function chosenPhotos(){
 }
 async function photoCandidates(id){
   const base = CROP_WIKI[id] || id, q = photoQuery(id);
-  const list = await rankedPhotos(id, [{q: q + ' incategory:"Quality images"', n: 12, qi: true}, {q: q, n: 15}, {q: base + ' field', n: 15}, {q: base + ' crop farm', n: 10}]);
+  const list = await rankedPhotos(id, [{q: q, n: 15}, {q: base + ' field', n: 15}, {q: base + ' crop farm', n: 10}]);
   return list.slice(0, 12).map(function(p){ return {url: p.url, title: p.title}; });
 }
 /* Photo library from your own folders (no code changes needed — just add files and push):
@@ -723,7 +818,7 @@ function photoLibrary(){
 function ownPhotos(){
   const dir = path.join(PUBLIC_DIR, 'img', 'crops'), map = {};
   /* forgiving names: "Date Palm.webp", "date_palm.JPG", "date-palm.png" all mean datepalm */
-  try{ fs.readdirSync(dir).forEach(function(f){ const m = f.match(/^(.+)\.(jpe?g|png|webp)$/i); if(!m) return; const id = m[1].toLowerCase().replace(/[\s_\-]+/g, ''); if(/^[a-z]+$/.test(id)) map[id] = '/img/crops/' + encodeURIComponent(f); }); }catch(e){}
+  try{ fs.readdirSync(dir).forEach(function(f){ const m = f.match(/^(.+)\.(jpe?g|png|webp)$/i); if(!m) return; const id = m[1].toLowerCase().replace(/[\s_\-]+/g, ''); if(/^[a-z]+$/.test(id)){ let v = ''; try{ v = '?v=' + fs.statSync(path.join(dir, f)).size.toString(36); }catch(e){} map[id] = '/img/crops/' + encodeURIComponent(f) + v; } }); }catch(e){}
   return map;
 }
 async function loadCropImgs(){
@@ -739,7 +834,7 @@ async function loadCropImgs(){
   }
   const n = Object.keys(map).length, total = ids.length;
   if(n){
-    cropImgs = {at: Date.now() - (n < total ? 6 * 86400000 : 0), map: map, v: 4};
+    cropImgs = {at: Date.now() - (n < total ? 6 * 86400000 : 0), map: map, v: 5};
     fs.writeFile(IMG_CACHE_FILE, JSON.stringify(cropImgs), function(){});
     console.log('[ankurit] Crop photos ready:', n + '/' + total + (n < total ? ' (no photo: ' + ids.filter(function(id){ return !map[id]; }).join(', ') + ')' : ''));
   }
@@ -1111,12 +1206,12 @@ function extractJSON(t){
   const a = t.indexOf('{'), b = t.lastIndexOf('}'); if(a < 0 || b < a) return null;
   try{ return JSON.parse(t.slice(a, b + 1)); }catch(e){ return null; }
 }
-async function geminiSearchOnce(model, key, system, prompt, tools){
-  const payload = {contents: [{role: 'user', parts: [{text: prompt}]}], systemInstruction: {parts: [{text: system}]}, generationConfig: {temperature: 0.2, maxOutputTokens: 12000}};
+async function geminiSearchOnce(model, key, system, prompt, tools, noThinking){
+  const payload = {contents: [{role: 'user', parts: [{text: prompt}]}], systemInstruction: {parts: [{text: system}]}, generationConfig: generationConfig(model, 'search', false, null, noThinking)};
   if(tools) payload.tools = [{google_search: {}}];
-  const r = await fetch(GEMINI_BASE + '/v1beta/models/' + model + ':generateContent', {method: 'POST', headers: {'Content-Type': 'application/json', 'x-goog-api-key': key}, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)});
+  const r = await fetch(GEMINI_BASE + '/v1beta/models/' + model + ':generateContent', {method: 'POST', headers: {'Content-Type': 'application/json', 'x-goog-api-key': key}, body: JSON.stringify(payload), signal: AbortSignal.timeout(firstByteMs('search', false))});
   const txt = await r.text();
-  if(!r.ok){ const e = upstreamError('gemini', r.status, txt, model); e.raw = txt; throw e; }
+  if(!r.ok){ const e = upstreamError('gemini', r.status, txt, model); e.raw = txt; e.noThinking = r.status === 400 && /thinking/i.test(txt); throw e; }
   const j = JSON.parse(txt), c = (j.candidates || [])[0] || {};
   const text = ((c.content || {}).parts || []).filter(function(p){ return p.text && !p.thought; }).map(function(p){ return p.text; }).join('');
   const gm = c.groundingMetadata || {};
@@ -1131,7 +1226,10 @@ async function geminiSearch(system, prompt){
   for(const model of order){
     for(const key of GEMINI_KEYS.filter(function(k){ return !badKeys.has(k); })){
       try{ return await geminiSearchOnce(model, key, system, prompt, true); }
-      catch(e){ lastErr = e; if(e.status === 400 || e.status === 403) searchRefused++; if(e.status === 404) break; }
+      catch(e){
+        if(e.noThinking){ try{ return await geminiSearchOnce(model, key, system, prompt, true, true); }catch(e2){ e = e2; } }
+        lastErr = e; if(e.status === 400 || e.status === 403) searchRefused++; if(e.status === 404) break;
+      }
     }
   }
   const e = lastErr || new Error('search failed'); e.searchRefused = searchRefused > 0; throw e;
@@ -1238,6 +1336,120 @@ async function schemeUpdates(body, res){
   }
 }
 
+/* =====================================================================
+   औषध व खत तपासणी — pesticide & fertiliser check.
+   GET /api/input?mode=info&q=&tech=&crop=&cropn=&lang=   → everything about the product (Google-checked AI) + fixed-list checks
+   GET /api/input?mode=prices&q=&tech=&kind=               → online SELLING prices verified on each shop's own page (lib/prices.js)
+   On Vercel /api/input is served by the api/schemes.js function (vercel.json rewrite) — the Hobby plan allows only 12 functions.
+   ===================================================================== */
+const AGRI = require('./lib/agri-inputs'), PRICES = require('./lib/prices');
+const infoCache = new Map(), priceCache = new Map();
+function cacheGet(m, k, ttl){ const h = m.get(k); return h && Date.now() - h.at < ttl ? h.data : null; }
+function cacheSet(m, k, v){ m.set(k, {at: Date.now(), data: v}); if(m.size > 400) m.delete(m.keys().next().value); }
+function istToday(){ return new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10); }
+function qclean(v, n){ return String(v == null ? '' : v).replace(/[<>{}`\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n || 120); }
+const CATS = ['insecticide', 'fungicide', 'herbicide', 'acaricide', 'nematicide', 'bactericide', 'pgr', 'bio-pesticide', 'fertilizer', 'bio-fertilizer', 'micronutrient', 'other'];
+function cleanInfo(o){
+  o = o && typeof o === 'object' ? o : {};
+  const str = function(v, n){ return String(v == null ? '' : (typeof v === 'object' ? '' : v)).trim().slice(0, n || 400); };
+  const arr = function(v, n, len){ return (Array.isArray(v) ? v : (v ? [v] : [])).map(function(x){ return str(x, len || 300); }).filter(Boolean).slice(0, n || 8); };
+  const objs = function(v, n, fn){ return (Array.isArray(v) ? v : []).filter(function(x){ return x && typeof x === 'object'; }).slice(0, n).map(fn); };
+  const c = o.for_my_crop && typeof o.for_my_crop === 'object' ? o.for_my_crop : {}, f = o.fertilizer && typeof o.fertilizer === 'object' ? o.fertilizer : {};
+  const kind = ['pesticide', 'fertilizer', 'bio', 'pgr', 'other'].indexOf(o.kind) > -1 ? o.kind : 'other';
+  return {found: o.found !== false, kind: kind, product: str(o.product, 120), product_en: str(o.product_en, 120), company: str(o.company, 120), technical: str(o.technical, 200),
+    category: CATS.indexOf(String(o.category || '').toLowerCase()) > -1 ? String(o.category).toLowerCase() : '', formulation: str(o.formulation, 60),
+    toxicity: ['red', 'yellow', 'blue', 'green'].indexOf(String(o.toxicity || '').toLowerCase()) > -1 ? String(o.toxicity).toLowerCase() : '',
+    summary: str(o.summary, 700), how_it_works: str(o.how_it_works, 500),
+    for_my_crop: {approved: c.approved === true ? true : (c.approved === false ? false : null), pests: arr(c.pests, 8, 120), dose_per_acre: str(c.dose_per_acre, 120), dose_per_pump: str(c.dose_per_pump, 120),
+      water_per_acre: str(c.water_per_acre, 80), phi_days: str(c.phi_days, 60), max_sprays: str(c.max_sprays, 60), interval_days: str(c.interval_days, 60), stage: str(c.stage, 200), source: str(c.source, 160)},
+    targets: objs(o.targets, 8, function(x){ return {crop: str(x.crop, 60), pests: arr(x.pests, 6, 100), dose_per_acre: str(x.dose_per_acre, 100), phi_days: str(x.phi_days, 40)}; }).filter(function(x){ return x.crop; }),
+    how_to_use: arr(o.how_to_use, 8), best_time: str(o.best_time, 300), dont_mix: arr(o.dont_mix, 6, 160), compatible: arr(o.compatible, 6, 160),
+    safety: arr(o.safety, 8), first_aid: str(o.first_aid, 500), antidote: str(o.antidote, 300), bees_fish: str(o.bees_fish, 300), storage: str(o.storage, 400), genuine_check: arr(o.genuine_check, 6),
+    same_ingredient_brands: objs(o.same_ingredient_brands, 8, function(x){ return {brand: str(x.brand, 80), company: str(x.company, 80)}; }).filter(function(x){ return x.brand; }),
+    alternatives: objs(o.alternatives, 6, function(x){ return {name: str(x.name, 100), technical: str(x.technical, 160), why: str(x.why, 300)}; }).filter(function(x){ return x.name; }),
+    organic_options: objs(o.organic_options, 5, function(x){ return {name: str(x.name, 100), dose: str(x.dose, 160), why: str(x.why, 300)}; }).filter(function(x){ return x.name; }),
+    fertilizer: {npk: str(f.npk, 40), nutrients: objs(f.nutrients, 10, function(x){ return {name: str(x.name, 40), pct: str(x.pct, 20)}; }).filter(function(x){ return x.name; }),
+      type: str(f.type, 40), how_to_use: arr(f.how_to_use, 6), dose_for_crop: str(f.dose_for_crop, 300), dont_mix: arr(f.dont_mix, 6, 160)},
+    best_choice: str(o.best_choice, 600), warnings: arr(o.warnings, 6)};
+}
+/* add the fixed-list facts: legal status in India, mode-of-action group, government price — these overrule the AI */
+function enrichInfo(info, name, tech, cropId, lang){
+  const techText = [info.technical, tech].filter(Boolean).join(' + ');
+  /* what the label says wins over what the AI found; if they disagree the farmer is told */
+  const labelActs = AGRI.detectActives(tech), aiActs = AGRI.detectActives(info.technical);
+  const mismatch = labelActs.length > 0 && aiActs.length > 0 && !labelActs.some(function(a){ return aiActs.some(function(b){ return b.n === a.n; }); });
+  const acts = labelActs.length ? labelActs : (aiActs.length ? aiActs : AGRI.detectActives(name));
+  const legal = AGRI.legalCheck(techText || name, cropId, lang);
+  const fert = (info.kind === 'fertilizer' || (!acts.length && AGRI.looksFertilizer(name + ' ' + techText))) && !acts.some(function(a){ return a.sys === 'IRAC' || a.sys === 'HRAC'; });
+  if(fert && info.kind !== 'fertilizer') info.kind = 'fertilizer';
+  info.alternatives.forEach(function(a){ const x = AGRI.detectActives(a.technical || a.name); a.groups = x.filter(function(y){ return y.group; }).map(function(y){ return y.sys + ' ' + y.group; }); });
+  /* the government price is decided from what the farmer typed / the label says, so a wrong AI answer cannot hide it */
+  const asked = name + ' ' + tech, askedPest = AGRI.detectActives(asked).some(function(a){ return a.sys === 'IRAC' || a.sys === 'HRAC' || (a.sys === 'FRAC' && a.n !== 'Sulphur'); });
+  const govt = (!askedPest && AGRI.govtPrice(asked, lang)) || (fert ? AGRI.govtPrice(name + ' ' + techText + ' ' + info.product_en, lang) : null);
+  if(govt && info.kind !== 'fertilizer' && !askedPest && !aiActs.length) info.kind = 'fertilizer';
+  return {actives: acts.map(function(a){ return {name: a.n, pct: a.pct, moa: a.group ? {system: a.sys, group: a.group, name: a.gname} : null}; }), legal: legal, mismatch: mismatch, govt: govt};
+}
+async function handleInputInfo(qs, res){
+  const name = qclean(qs.get('q')), tech = qclean(qs.get('tech'), 160), cropId = String(qs.get('crop') || '').replace(/[^a-z]/g, '').slice(0, 20), cropName = qclean(qs.get('cropn'), 60);
+  const lang = LANGNAME[qs.get('lang')] ? qs.get('lang') : 'mr';
+  if(name.length < 2 && tech.length < 2) return sendJSON(res, 400, {error: 'bad_request', code: 'bad_request'});
+  const today = istToday(), ck = [name.toLowerCase(), tech.toLowerCase(), cropId, lang].join('|');
+  const hit = cacheGet(infoCache, ck, 12 * 3600000);
+  if(hit) return sendJSON(res, 200, Object.assign({cached: true}, hit), 'public, max-age=0, s-maxage=43200, stale-while-revalidate=86400');
+  const system = 'You are an Indian agricultural input expert (agronomist and plant-protection officer) helping a small farmer. Today is ' + today + '. Use Google Search and prefer official sources: ' +
+    'CIB&RC "Major uses of pesticides" (ppqs.gov.in), the product label / leaflet on the manufacturer\'s website, ICAR and state agricultural universities, Department of Fertilizers (fert.nic.in), PIB. ' +
+    'Never invent doses, waiting periods, registration status or prices. If a value is not stated in a reliable source, leave it empty "". Doses per acre, and per 15-litre pump for sprays. ' +
+    'PHI = days between the last spray and harvest. Write every text value in ' + LANGNAME[lang] + '; keep product names, technical names and units in English letters.';
+  const prompt = 'TASK: INPUT_INFO\nPRODUCT: ' + name + '\nTECHNICAL (from the label, may be empty): ' + (tech || '-') + '\nCROP: ' + (cropName || 'not given') + '\n' +
+    'Identify this product (if the name is only a technical name, describe that technical as sold in India). Tell the farmer everything important about it, then the best alternatives.\n' +
+    'Reply ONLY with JSON:\n{"found":true,"kind":"pesticide|fertilizer|bio|pgr|other","product":"","product_en":"<brand name in English letters>","company":"","technical":"<technical with % and formulation, in English, e.g. Chlorantraniliprole 18.5% SC>",' +
+    '"category":"insecticide|fungicide|herbicide|acaricide|nematicide|bactericide|pgr|bio-pesticide|fertilizer|bio-fertilizer|micronutrient|other","formulation":"","toxicity":"red|yellow|blue|green or empty",' +
+    '"summary":"<3 short lines: what it is and what it is used for>","how_it_works":"<systemic or contact, how it works, 2 lines>",' +
+    '"for_my_crop":{"approved":true,"pests":[""],"dose_per_acre":"","dose_per_pump":"","water_per_acre":"","phi_days":"","max_sprays":"","interval_days":"","stage":"","source":"<where this dose comes from>"},' +
+    '"targets":[{"crop":"","pests":[""],"dose_per_acre":"","phi_days":""}],"how_to_use":[""],"best_time":"","dont_mix":[""],"compatible":[""],' +
+    '"safety":[""],"first_aid":"","antidote":"","bees_fish":"","storage":"","genuine_check":[""],"same_ingredient_brands":[{"brand":"","company":""}],' +
+    '"alternatives":[{"name":"","technical":"","why":""}],"organic_options":[{"name":"","dose":"","why":""}],' +
+    '"fertilizer":{"npk":"","nutrients":[{"name":"","pct":""}],"type":"straight|complex|water-soluble|micronutrient|organic|bio|nano","how_to_use":[""],"dose_for_crop":"","dont_mix":[""]},' +
+    '"best_choice":"<what is best for this farmer and why, 2-3 lines>","warnings":[""]}\n' +
+    'Rules: "for_my_crop" only for the CROP above ("approved": false if this crop is not on the approved label, null if no crop or unknown). "targets": up to 6 crops from the label. ' +
+    '"alternatives": 3 to 5 products with a DIFFERENT mode of action (for rotation) or a safer / better option for the same problem. "same_ingredient_brands": up to 6 other brands with the same technical and strength sold in India. ' +
+    '"organic_options": 2 to 4 organic or biological options with dose. For a fertilizer fill "fertilizer" and leave the pesticide-only fields empty. If you cannot identify the product, set "found": false and say so in "summary".';
+  let out = null, grounded = false, sources = [], note = '';
+  try{
+    const r = await geminiSearch(system, prompt);
+    out = extractJSON(r.text); sources = r.sources; grounded = sources.length > 0;
+    if(!out) throw new Error('bad_json');
+  }catch(e){
+    console.warn('[ankurit] input info live search failed:', e.message);
+    note = e.code === 'no_gemini' ? 'no_gemini' : (e.searchRefused ? 'search_off' : 'search_failed');
+    try{ out = extractJSON(await plainAI(system.replace('Use Google Search and prefer', 'Use your best knowledge of'), prompt)); }catch(e2){ out = null; }
+  }
+  const info = cleanInfo(out || {found: false});
+  const extra = enrichInfo(info, name, tech, cropId, lang);
+  const data = {date: today, ai: !!out, grounded: grounded, note: out ? note : 'ai_failed', info: info, actives: extra.actives, legal: extra.legal, govt: extra.govt, mismatch: extra.mismatch,
+    sources: sources.filter(function(s){ return s && /^https?:\/\//.test(s.url); }).slice(0, 12)};
+  if(!out && !extra.actives.length && !extra.govt) return sendJSON(res, 502, {error: 'ai_failed', code: 'ai_failed'});
+  if(out && grounded) cacheSet(infoCache, ck, data);
+  sendJSON(res, 200, data, grounded ? 'public, max-age=0, s-maxage=43200, stale-while-revalidate=86400' : 'no-store');
+}
+async function handleInputPrices(qs, res){
+  const name = qclean(qs.get('q')), tech = qclean(qs.get('tech'), 160), kind = qs.get('kind') === 'fertilizer' ? 'fertilizer' : 'pesticide';
+  if(name.length < 2 && tech.length < 2) return sendJSON(res, 400, {error: 'bad_request', code: 'bad_request'});
+  const ck = [name.toLowerCase(), tech.toLowerCase(), kind].join('|'), hit = cacheGet(priceCache, ck, 6 * 3600000);
+  if(hit) return sendJSON(res, 200, Object.assign({cached: true}, hit), 'public, max-age=0, s-maxage=21600, stale-while-revalidate=43200');
+  const r = await PRICES.findPrices({q: name, tech: tech, kind: kind, grounded: GEMINI_KEYS.length ? geminiSearch : null, timeoutMs: PRICE_SEARCH_MS});
+  if(!GEMINI_KEYS.length && !r.note) r.note = 'no_gemini';
+  if(r.rows.length) cacheSet(priceCache, ck, r);
+  sendJSON(res, 200, r, r.rows.length ? 'public, max-age=0, s-maxage=21600, stale-while-revalidate=43200' : 'no-store');
+}
+function handleInput(req, res){
+  /* only this app's own pages may start a check (browsers send Sec-Fetch-Site) */
+  if(String(req.headers['sec-fetch-site'] || '') === 'cross-site' || !originOk(req)) return sendJSON(res, 403, {code: 'forbidden'});
+  const qs = new URL(req.url, 'http://x').searchParams, prices = qs.get('mode') === 'prices';
+  if(!lim(req, prices ? 'inprice' : 'ininfo', prices ? 'prices' : 'check')) return sendJSON(res, 429, {error: 'rate_limited', code: 'rate_limited'});
+  return (prices ? handleInputPrices : handleInputInfo)(qs, res).catch(function(e){ console.warn('[ankurit] input:', e && e.message); sendJSON(res, 502, {error: 'input_failed', code: 'ai_failed'}); });
+}
+
 const zlib = require('zlib'), zcache = new Map();
 function serveStatic(req, res){
   let p;
@@ -1245,33 +1457,43 @@ function serveStatic(req, res){
   if(p === '/') p = '/index.html';
   const file = path.normalize(path.join(PUBLIC_DIR, p));
   if(!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end('Forbidden'); }
+  fs.stat(file, function(se, st){
+  /* conditional requests: an unchanged file is answered with 304 and no body (like Vercel does) */
+  const etag = !se && st.isFile() ? 'W/"' + st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36) + '"' : '';
+  if(etag && String(req.headers['if-none-match'] || '').split(/\s*,\s*/).indexOf(etag) > -1){ res.writeHead(304, Object.assign({'ETag': etag, 'Cache-Control': /[?&]v=/.test(req.url) ? 'public, max-age=31536000, immutable' : 'no-cache'}, SEC_HEADERS)); return res.end(); }
   fs.readFile(file, function(e, data){
     if(!e){ const ext0 = path.extname(file); if(/^\.(html|js|css|json|svg|webmanifest|txt)$/.test(ext0) && data.length > 1024 && /\b(br|gzip)\b/.test(String(req.headers['accept-encoding'] || ''))){
       /* compress text files once and keep them in memory (self-hosting; Vercel compresses by itself) */
       const enc = /\bbr\b/.test(String(req.headers['accept-encoding'])) ? 'br' : 'gzip', ck = file + '|' + enc + '|' + data.length;
       let z = zcache.get(ck); if(!z){ z = enc === 'br' ? zlib.brotliCompressSync(data, {params: {[zlib.constants.BROTLI_PARAM_QUALITY]: 9}}) : zlib.gzipSync(data, {level: 9}); zcache.set(ck, z); if(zcache.size > 60) zcache.delete(zcache.keys().next().value); }
-      res.writeHead(200, Object.assign({'Content-Type': MIME[ext0] || 'application/octet-stream', 'Content-Encoding': enc, 'Vary': 'Accept-Encoding', 'Cache-Control': (ext0 === '.html' || ext0 === '.js' || ext0 === '.css' || ext0 === '.webmanifest' || p === '/sw.js') ? 'no-cache' : 'public, max-age=86400'}, SEC_HEADERS));
+      res.writeHead(200, Object.assign({'ETag': etag, 'Content-Type': MIME[ext0] || 'application/octet-stream', 'Content-Encoding': enc, 'Vary': 'Accept-Encoding', 'Cache-Control': (ext0 === '.html' || ext0 === '.js' || ext0 === '.css' || ext0 === '.webmanifest' || p === '/sw.js') ? 'no-cache' : 'public, max-age=86400'}, SEC_HEADERS));
       return res.end(req.method === 'HEAD' ? undefined : z);
     } }
     if(e){ res.writeHead(404, Object.assign({'Content-Type': 'text/plain; charset=utf-8'}, SEC_HEADERS)); return res.end('Not found'); }
     const ext = path.extname(file);
-    res.writeHead(200, Object.assign({'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': (ext === '.html' || ext === '.js' || ext === '.css' || ext === '.webmanifest' || p === '/sw.js') ? 'no-cache' : 'public, max-age=86400'}, SEC_HEADERS));
+    res.writeHead(200, Object.assign({'ETag': etag, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': (ext === '.html' || ext === '.js' || ext === '.css' || ext === '.webmanifest' || p === '/sw.js') ? 'no-cache' : 'public, max-age=86400'}, SEC_HEADERS));
     res.end(req.method === 'HEAD' ? undefined : data);
+  });
   });
 }
 
 function handler(req, res){
+  /* Vercel (v9): every /api/ address is rewritten to one function as /api/<fn>?__path=<name>. If the platform hands the
+     function its own path instead of the original one, put the original address back. */
+  const fnp = req.url.match(/^\/api\/(?:node|rs)(?:\.js)?\?(?:.*&)?__path=([^&]*)/);
+  if(fnp) req.url = '/api/' + decodeURIComponent(fnp[1]).replace(/^\/+/, '') + req.url.slice(req.url.indexOf('?')).replace(/([?&])__path=[^&]*&?/, '$1').replace(/[?&]$/, '');
   const url = req.url.split('?')[0];
   if(url === '/api/status' && req.method === 'GET'){
     return sendJSON(res, 200, {ai: ANY_AI, vision: GEMINI_KEYS.length > 0 || BACKUPS.some(function(b){ return b.vision; }), provider: GEMINI_KEYS.length ? 'gemini' : (BACKUPS[0] ? BACKUPS[0].name : 'none'), webSearch: WEB_SEARCH && GEMINI_KEYS.length > 0});
   }
   if(url === '/api/ai' && req.method === 'POST') return handleAI(req, res).catch(function(e){ console.warn('[ankurit] ai:', e.message); try{ if(res.headersSent){ res.write('data: ' + JSON.stringify({error: {code: 'upstream_error'}}) + '\n\n'); res.end(); } else sendJSON(res, 500, {code: 'upstream_error'}); }catch(_){} });
-  if(url === '/api/schemes' && req.method === 'POST'){ if(!originOk(req)) return sendJSON(res, 403, {code: 'forbidden'}); if(!limitOk(req, 'schemes', 8, 200)) return sendJSON(res, 429, {error: 'rate_limited', code: 'rate_limited'}); return handleSchemes(req, res).catch(function(e){ console.warn('[ankurit] schemes:', e.message); sendJSON(res, 500, {error: 'server_error', code: 'server_error'}); }); }
-  if(url === '/api/mandi' && req.method === 'GET'){ if(!limitOk(req, 'mandi', 40, 1500)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleMandi(req, res).catch(function(e){ console.warn('[ankurit] mandi:', e.message); sendJSON(res, 502, {error: 'unavailable', code: 'unavailable'}); }); }
-  if(url === '/api/weather' && req.method === 'GET'){ if(!limitOk(req, 'wx', 30, 1500)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleWeather(req, res).catch(function(e){ sendJSON(res, 502, {error: 'weather_unavailable'}); }); }
-  if(url === '/api/revgeo' && req.method === 'GET'){ if(!limitOk(req, 'geo', 20, 400)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleRevGeo(req, res); }
-  if(url === '/api/geosearch' && req.method === 'GET'){ if(!limitOk(req, 'geo', 20, 400)) return sendJSON(res, 429, {error: 'rate_limited'}); return handleGeoSearch(req, res); }
-  if(url === '/api/article' && req.method === 'GET'){ if(!limitOk(req, 'art', 30, 1000)) return sendJSON(res, 429, {text: ''}); return handleArticle(req, res); }
+  if((url === '/api/input' || (url === '/api/schemes' && /[?&]__fn=input\b/.test(req.url))) && req.method === 'GET') return handleInput(req, res);
+  if(url === '/api/schemes' && req.method === 'POST'){ if(!originOk(req)) return sendJSON(res, 403, {code: 'forbidden'}); if(!lim(req, 'schemes', 'schemes')) return sendJSON(res, 429, {error: 'rate_limited', code: 'rate_limited'}); return handleSchemes(req, res).catch(function(e){ console.warn('[ankurit] schemes:', e.message); sendJSON(res, 500, {error: 'server_error', code: 'server_error'}); }); }
+  if(url === '/api/mandi' && req.method === 'GET'){ if(!lim(req, 'mandi', 'mandi')) return sendJSON(res, 429, {error: 'rate_limited'}); return handleMandi(req, res).catch(function(e){ console.warn('[ankurit] mandi:', e.message); sendJSON(res, 502, {error: 'unavailable', code: 'unavailable'}); }); }
+  if(url === '/api/weather' && req.method === 'GET'){ if(!lim(req, 'wx', 'weather')) return sendJSON(res, 429, {error: 'rate_limited'}); return handleWeather(req, res).catch(function(e){ sendJSON(res, 502, {error: 'weather_unavailable'}); }); }
+  if(url === '/api/revgeo' && req.method === 'GET'){ if(!lim(req, 'geo', 'geo')) return sendJSON(res, 429, {error: 'rate_limited'}); return handleRevGeo(req, res); }
+  if(url === '/api/geosearch' && req.method === 'GET'){ if(!lim(req, 'geo', 'geo')) return sendJSON(res, 429, {error: 'rate_limited'}); return handleGeoSearch(req, res); }
+  if(url === '/api/article' && req.method === 'GET'){ if(!lim(req, 'art', 'article')) return sendJSON(res, 429, {text: ''}); return handleArticle(req, res); }
   if(url === '/api/cropimgs' && req.method === 'GET' && /[?&]lib=1/.test(req.url)) return sendJSON(res, 200, photoLibrary(), 'public, max-age=300, s-maxage=3600');
   if(url === '/api/cropimgs' && req.method === 'GET') return getCropImgs().then(function(c){ sendJSON(res, 200, Object.assign({}, c.map, chosenPhotos(), ownPhotos()), Object.keys(c.map).length ? 'public, max-age=0, must-revalidate, s-maxage=300, stale-while-revalidate=86400' : 'no-store'); });
   if(url === '/api/photocands' && req.method === 'GET'){ const id = String(new URL(req.url, 'http://x').searchParams.get('id') || '').replace(/[^a-z]/g, ''); if(!CROP_WIKI[id]) return sendJSON(res, 400, {error: 'unknown crop'}); return photoCandidates(id).then(function(l){ sendJSON(res, 200, {id: id, photos: l}, ON_VERCEL ? 'public, s-maxage=86400' : 'no-store'); }).catch(function(e){ sendJSON(res, 502, {error: e.message}); }); }
@@ -1283,7 +1505,8 @@ function handler(req, res){
 }
 module.exports = handler;
 /* used by tools/get-crop-photos.js (same photo picker as the app) */
-module.exports.photoTools = {CROP_WIKI: CROP_WIKI, rankedPhotos: rankedPhotos, photoQuery: photoQuery, ownPhotos: ownPhotos, PUBLIC_DIR: PUBLIC_DIR};
+module.exports.inputTools = {AGRI: AGRI, PRICES: PRICES, cleanInfo: cleanInfo, enrichInfo: enrichInfo};
+module.exports.photoTools = {CROP_WIKI: CROP_WIKI, firstPhoto: firstPhoto, rankedPhotos: rankedPhotos, photoQuery: photoQuery, ownPhotos: ownPhotos, PUBLIC_DIR: PUBLIC_DIR};
 
 /* Running on your own computer / server:  node server.js */
 if(require.main === module) http.createServer(handler).listen(PORT, function(){

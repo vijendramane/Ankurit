@@ -38,7 +38,7 @@
     for(var f of listImages(opts.images)){ var s = await shrink(f); images.push({mime: s.type || 'image/jpeg', data: await toB64(s)}); }
     var res;
     try{
-      res = await fetch('/api/ai', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({messages: messages, images: images, json: !!json, system: opts.system || undefined, task: opts.task || undefined}), signal: opts.signal});
+      res = await fetch('/api/ai', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({messages: messages, images: images, json: !!json, system: opts.system || undefined, task: opts.task || undefined, schema: (json && opts.schema) || undefined}), signal: opts.signal});
     }catch(e){ if(e && e.name === 'AbortError') throw err('cancelled'); throw err(navigator.onLine === false || /fetch|network|load failed/i.test(String(e)) ? 'offline' : 'upstream_error'); }
     if(!res.ok){ var j = {}; try{ j = await res.json(); }catch(e){} throw err(j.code || (res.status === 429 ? 'rate_limited' : (res.status === 413 ? 'too_large' : 'upstream_error'))); }
     var reader = res.body.getReader(), dec = new TextDecoder(), buf = '', text = '';
@@ -71,10 +71,39 @@
     if(a > -1 && b > a){ try{ return JSON.parse(t.slice(a, b + 1)); }catch(e){} }
     throw err('invalid_json', 'Could not read the AI reply', t);
   }
+  /* The answer's exact shape: a JSON Schema made from the example in the prompt ("Reply with ONLY JSON: {…}"), so the AI
+     must use exactly those keys, and "low|medium|high"-style values become a fixed choice. One source: the prompt itself. */
+  var ENUM = /^[a-z0-9_.\-]+(\|[a-z0-9_.\-]+)+$/i;
+  function schemaOf(v){
+    if(v === null) return {anyOf: [{type: 'number'}, {type: 'null'}]};
+    if(Array.isArray(v)) return {type: 'array', items: v.length ? schemaOf(v[0]) : {type: 'string'}};
+    if(typeof v === 'object'){ var props = {}, keys = Object.keys(v); keys.forEach(function(k){ props[k] = schemaOf(v[k]); }); return {type: 'object', properties: props, required: keys}; }
+    if(typeof v === 'number') return {type: Number.isInteger(v) ? 'integer' : 'number'};
+    if(typeof v === 'boolean') return {type: 'boolean'};
+    return ENUM.test(String(v)) ? {type: 'string', enum: String(v).split('|')} : {type: 'string'};
+  }
+  function exampleIn(text){
+    var m = /JSON[^{}\n]{0,30}\{/.exec(String(text || ''));
+    if(!m) return null;
+    var i = m.index + m[0].length - 1, depth = 0, str = false, esc = false;
+    for(var j = i; j < text.length; j++){
+      var c = text[j];
+      if(str){ if(esc) esc = false; else if(c === '\\') esc = true; else if(c === '"') str = false; continue; }
+      if(c === '"') str = true; else if(c === '{' || c === '[') depth++;
+      else if(c === '}' || c === ']'){ depth--; if(!depth){ try{ return JSON.parse(text.slice(i, j + 1)); }catch(e){ return null; } } }
+    }
+    return null;
+  }
+  function schemaFor(input){
+    var text = typeof input === 'string' ? input : ((input || []).filter(function(m){ return m.role === 'user'; }).slice(-1)[0] || {}).content;
+    var ex = exampleIn(text); if(!ex || typeof ex !== 'object' || Array.isArray(ex)) return undefined;
+    var sc = schemaOf(ex); return JSON.stringify(sc).length <= 20000 ? sc : undefined;
+  }
   function sample(input, opts){ return call(input, opts, false); }
   /* JSON answers: if the model returns broken JSON, ask once more strictly. */
   sample.json = function(input, opts){
     opts = Object.assign({task: (opts && opts.images) ? 'vision' : 'json'}, opts || {});
+    if(opts.schema === undefined) opts.schema = schemaFor(input);
     return call(input, opts, true).then(function(r){ return parseJSON(r.text); }).catch(function(e){
       if(!e || e.code !== 'invalid_json') throw e;
       var again = typeof input === 'string' ? input + '\n\nIMPORTANT: Your previous reply was not valid JSON. Reply again with ONLY one valid JSON object, no extra text.' : input.concat([{role: 'user', content: 'Reply again with ONLY one valid JSON object, no extra text.'}]);
@@ -82,6 +111,7 @@
     });
   };
   sample.status = getStatus;
+  sample.schemaFor = schemaFor;
   sample.limits = function(){
     return getStatus().then(function(s){
       var out = {maxPromptBytes: 262144};
