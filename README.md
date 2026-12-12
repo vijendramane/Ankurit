@@ -89,7 +89,7 @@ Found a wrong answer, or have an idea that would help farmers? [Open an issue](h
 
 <div align="center">
 
-**Made with care and love for Indian farmers by [Vijendra](https://github.com/vijendramane)** 🌾
+**Made with care and love for Indian farmers by [Vijendra Mane](https://github.com/vijendramane)** 🌾
 
 *If Ankurit helped you, give it a ⭐ so more farmers can find it.*
 
