@@ -1,5 +1,8 @@
 # Ankurit · अंकुरित
 
+**Link to acces te app**
+https://ankurit.vercel.app/
+
 **Your AI farming companion — in Marathi, Hindi and English.**
 
 *Ankurit* means "sprouted" in Marathi and Hindi — the moment a seed comes alive. The app helps farmers from sowing to selling: crop guides, leaf-disease and insect detection from a photo, soil testing with a fertilizer plan, farm news (mostly from Agrowon), high-value foreign crops matched to your state, a crop budget and profit tracker, organic input recipes with a calculator, and an AI assistant you can talk to.
