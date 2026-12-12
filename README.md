@@ -8,7 +8,7 @@
 
 **From sowing to selling, in Marathi, Hindi and English. Free, fast, and it works even without internet.**
 
-<a href="https://YOUR-APP-LINK"><img src="https://img.shields.io/badge/Open_the_app-1D6F42?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Open the app"></a>
+<a href="https://ankurit.vercel.app/"><img src="https://img.shields.io/badge/Open_the_app-1D6F42?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Open the app"></a>
 
 ![Rust](https://img.shields.io/badge/Server-Rust-B7410E?logo=rust&logoColor=white)
 ![PWA](https://img.shields.io/badge/Installable-PWA-5A0FC8?logo=pwa&logoColor=white)
@@ -48,7 +48,7 @@
 
 ## 📲 Start in one minute
 
-1. **Open the app:** 👉 **https://YOUR-APP-LINK**
+1. **Open the app:** 👉 **https://ankurit.vercel.app/**
 2. **Pick your language:** मराठी, हिंदी or English.
 3. **Allow your location** (or choose your district), so weather, mandi rates and advice match your area.
 4. **Tap a tile** on the home screen, or the green 🌱 button to talk to Ankurit AI.
