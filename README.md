@@ -86,11 +86,10 @@
 
 Found a wrong answer, or have an idea that would help farmers? [Open an issue](https://github.com/vijendramane/Ankurit/issues). Every suggestion is read.
 
-Want to run your own copy? See [DEPLOY-VERCEL.md](DEPLOY-VERCEL.md).
 
 <div align="center">
 
-**Made with care for Indian farmers by [Vijendra Mane](https://github.com/vijendramane)** 🌾
+**Made with care and love for Indian farmers by [Vijendra](https://github.com/vijendramane)** 🌾
 
 *If Ankurit helped you, give it a ⭐ so more farmers can find it.*
 
