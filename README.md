@@ -8,13 +8,14 @@
 
 **From sowing to selling, in Marathi, Hindi and English. Free, fast, and it works even without internet.**
 
-<a href="https://ankurit.vercel.app/"><img src="https://img.shields.io/badge/Open_the_app-1D6F42?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Open the app"></a>
+<a href="https://YOUR-APP-LINK"><img src="https://img.shields.io/badge/Open_the_app-1D6F42?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Open the app"></a>
 
 ![Rust](https://img.shields.io/badge/Server-Rust-B7410E?logo=rust&logoColor=white)
 ![PWA](https://img.shields.io/badge/Installable-PWA-5A0FC8?logo=pwa&logoColor=white)
 ![Offline](https://img.shields.io/badge/Works-offline-2F8F57)
 ![Gemini](https://img.shields.io/badge/AI-Google_Gemini-4285F4?logo=googlegemini&logoColor=white)
 ![Languages](https://img.shields.io/badge/मराठी_·_हिंदी_·_English-E9B949)
+![Licence](https://img.shields.io/badge/Licence-All_rights_reserved-555555)
 
 </div>
 
@@ -48,7 +49,7 @@
 
 ## 📲 Start in one minute
 
-1. **Open the app:** 👉 **https://ankurit.vercel.app/**
+1. **Open the app:** 👉 **https://YOUR-APP-LINK**
 2. **Pick your language:** मराठी, हिंदी or English.
 3. **Allow your location** (or choose your district), so weather, mandi rates and advice match your area.
 4. **Tap a tile** on the home screen, or the green 🌱 button to talk to Ankurit AI.
@@ -86,10 +87,15 @@
 
 Found a wrong answer, or have an idea that would help farmers? [Open an issue](https://github.com/vijendramane/Ankurit/issues). Every suggestion is read.
 
+## 📜 Licence
+
+© 2026 Vijendra Mane. **All rights reserved.**
+
+Ankurit is free for farmers to **use** as an app. Its code, design, and content may not be copied, changed, hosted, or reused without written permission. See [LICENSE](LICENSE) for the full terms.
 
 <div align="center">
 
-**Made with care and love for Indian farmers by [Vijendra Mane](https://github.com/vijendramane)** 🌾
+**Made with care for Indian farmers by [Vijendra Mane](https://github.com/vijendramane)** 🌾
 
 *If Ankurit helped you, give it a ⭐ so more farmers can find it.*
 
